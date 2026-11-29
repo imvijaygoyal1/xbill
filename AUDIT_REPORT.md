@@ -2453,3 +2453,14 @@ omission, now fixed. (2) `testSettleUpLedgerWriteRegression`: the payment was re
 correctly but sat behind the floating search bar, so `scrollUntilHittable` gave up. That's a
 test-scrolling issue on a screen neither change touches; it had passed 3/3 earlier the same day.
 Rerun of both in isolation: **2/2** (`2026.11.29_00-25-06-rerun-two.xcresult`).
+
+**Full regression with every fix (`74a40e8`), 2026-11-29 01:38:** **23/24**
+(`2026.11.29_01-38-36-regression-ui.xcresult`). Both edit tests passed, including the new Home
+double-edit. The one failure, `testSettleUpLedgerWriteRegression`, was *"Fixture must start at
+$8.00; got $6.77"*. The previous isolated rerun used bare `xcodebuild`, which skips
+`run-coverage.sh`'s fixture reset, so its recorded payment was still there. That's a process
+error, not a defect. The harness reset at the end of the suite cleared it; the test then passed
+alone (**1/1**, `2026.11.29_*-settleup-rerun.xcresult`), followed by the same reset script
+(`unexpected_remaining: 0`). **Lesson: rerun regression tests through `run-coverage.sh`, or run
+`scripts/reset-ledger-regression-fixture.sql` after any bare `xcodebuild` run of the settle-up
+test.** Unit: 564 passed / 0 failed / 1 skipped.
