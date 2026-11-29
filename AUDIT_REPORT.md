@@ -2422,7 +2422,9 @@ wording was hardcoded and **wrong**: the server was never contacted.
 **Ruled out (previous session):** stale PostgREST schema cache. Migrations are at 059, exactly one
 9-argument `update_expense_with_splits`, `authenticated` has EXECUTE. `NOTIFY pgrst` changed nothing.
 
-**Verification:** targeted test 1/1, mutation check as above, full regression **23/23**
-(`TestResults/Coverage/2026.11.28_12-18-29-regression-ui.xcresult`), disposable groups purged and
-verified with `rows: []`. Screen recording and logs from the failing run are in the earlier
+**Verification:** targeted test 1/1, mutation check as above, full regression **23/23** on two
+simulators: Shady Spade Test iPhone 17, iOS 27.0
+(`TestResults/Coverage/2026.11.28_12-18-29-regression-ui.xcresult`), and iPhone 17 Pro, iOS 26.5
+(`TestResults/Coverage/2026.11.28_18-31-22-regression-ui.xcresult`). Disposable groups were purged
+and verified with `rows: []` after each run. Screen recording and logs from the failing run are in the earlier
 `2026.11.26_15-17-17-regression-ui.xcresult` bundle.
