@@ -112,8 +112,9 @@ taken from the copy of the parent that the `.sheet` closure captured, and was ne
 cleared nothing on a trailing-aligned field (`55.2542.5`). Both are fixed. The test now asserts the
 typed value and `save.isEnabled`, so the failure names its own cause.
 
-⚠️ **Not verified on a device**, and not verified whether shipped v1.7 is affected on iOS 27. Check
-that on a phone running iOS 27 before deciding whether this needs a release. Full regression
+🔴 **Live in v1.7:** on 2026-11-28 the owner confirmed on their phone that Save is disabled in the App
+Store build. Expense editing is down for affected users until a fixed build ships. The fix has
+not been seen on a device yet. Full regression
 **23/23**; unit **564 passed, 0 failed, 1 skipped**. Detail in `AUDIT_REPORT.md` → `EDIT-01`.
 
 ### Key Pattern — a hardcoded failure message is a hypothesis, not evidence
