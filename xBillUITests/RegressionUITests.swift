@@ -158,6 +158,88 @@ final class RegressionUITests: XCTestCase {
         XCTAssertTrue(waitForLabel(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "55.25")).firstMatch,
                                    toContain: "55.25", timeout: 8),
                       "Edited amount should be reflected after the save round-trips.")
+
+        // EDIT-02: a SECOND edit from the same screen. The first save moves the row's
+        // `updated_at`; if the screen keeps the token it loaded, this save conflicts with the
+        // user's own first edit ("<you> changed this expense while you were editing"). Reported
+        // from the owner's phone on 2026-11-28.
+        XCTAssertTrue(actions.waitForExistence(timeout: 8), "Expense overflow menu should still be available.")
+        XCTAssertTrue(tapElement(actions), "Expense overflow menu should be tappable a second time.")
+        XCTAssertTrue(editButton.waitForExistence(timeout: 4), "Edit Expense should be available a second time.")
+        editButton.tap()
+
+        XCTAssertTrue(amountField.waitForExistence(timeout: 6), "Edit sheet should reopen.")
+        clearAndType("60.75", into: amountField)
+        XCTAssertEqual(amountField.value as? String, "60.75", "Amount field should hold exactly the second value.")
+        dismissKeyboardIfNeeded()
+        XCTAssertTrue(save.waitForExistence(timeout: 4) && save.isEnabled, "Save must be enabled on the second edit.")
+        save.tap()
+
+        if app.alerts.firstMatch.waitForExistence(timeout: 6) {
+            XCTFail("Second edit raised an alert (self-conflict?): \(app.alerts.firstMatch.label) — \(app.alerts.firstMatch.staticTexts.allElementsBoundByIndex.map(\.label))")
+        }
+        XCTAssertFalse(app.staticTexts["Edit Expense"].waitForExistence(timeout: 4),
+                       "Edit sheet should dismiss after the second save.")
+    }
+
+    /// EDIT-02: two edits in a row from Home → Recent Expenses. Home builds `ExpenseDetailView`
+    /// with no `onUpdated`, so after the first save the screen may keep the `updated_at` it
+    /// loaded. The second save would then conflict with the user's own first edit. Reported from
+    /// the owner's phone on 2026-11-28.
+    func testExpenseEditTwiceFromHomeRegression() throws {
+        try signInIfNeeded()
+
+        let groupName = uniqueName(prefix: "Regression")
+        let expenseTitle = "HomeEdit \(uniqueSuffix())"
+        try createGroup(named: groupName)
+        try openGroup(named: groupName)
+        try addExpense(title: expenseTitle, amount: "10.00")
+        XCTAssertTrue(expenseRowButton(title: expenseTitle).waitForExistence(timeout: 8), "Expense should be saved.")
+
+        // Relaunch on Home so Recent Expenses is loaded fresh and includes the new expense.
+        launchMainApp(initialTab: "home")
+        try signInIfNeeded()
+        // A relaunch can raise the notification prompt over Home (2026-11-28 full run).
+        dismissNotificationPromptIfNeeded(timeout: 5)
+        // Recent Expenses sits below the group list, off-screen on a populated account.
+        let homeRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", expenseTitle)).firstMatch
+        _ = homeRow.waitForExistence(timeout: 8)
+        for _ in 0..<8 where !(homeRow.exists && homeRow.isHittable) {
+            app.swipeUp()
+        }
+        XCTAssertTrue(homeRow.exists && homeRow.isHittable, "Expense should appear in Home → Recent Expenses.")
+        homeRow.tap()
+
+        try editOpenExpenseAmount(to: "15.00", attempt: "first")
+        try editOpenExpenseAmount(to: "20.00", attempt: "second")
+    }
+
+    /// Edits the amount of the expense whose detail screen is open, and asserts the save completed
+    /// with no alert.
+    private func editOpenExpenseAmount(to amount: String, attempt: String) throws {
+        let actions = app.buttons["xBill.expenseDetail.actions"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 8), "Expense overflow menu should be available (\(attempt) edit).")
+        XCTAssertTrue(tapElement(actions), "Expense overflow menu should be tappable (\(attempt) edit).")
+        let editButton = app.buttons["xBill.expenseDetail.editButton"]
+        XCTAssertTrue(editButton.waitForExistence(timeout: 4), "Edit Expense should be available (\(attempt) edit).")
+        editButton.tap()
+
+        let amountField = app.textFields["xBill.editExpense.amountField"]
+        XCTAssertTrue(amountField.waitForExistence(timeout: 6), "Edit sheet should open (\(attempt) edit).")
+        clearAndType(amount, into: amountField)
+        XCTAssertEqual(amountField.value as? String, amount, "Amount field should hold exactly \(amount).")
+        dismissKeyboardIfNeeded()
+
+        let save = app.buttons["xBill.editExpense.saveButton"]
+        XCTAssertTrue(save.waitForExistence(timeout: 4) && save.isEnabled, "Save must be enabled (\(attempt) edit).")
+        save.tap()
+
+        if app.alerts.firstMatch.waitForExistence(timeout: 6) {
+            let texts = app.alerts.firstMatch.staticTexts.allElementsBoundByIndex.map(\.label)
+            XCTFail("The \(attempt) edit raised an alert: \(texts)")
+        }
+        XCTAssertFalse(app.staticTexts["Edit Expense"].waitForExistence(timeout: 4),
+                       "Edit sheet should dismiss after the \(attempt) save.")
     }
 
     func testPaymentReturnSurvivesAppReactivationRegression() throws {
@@ -1292,9 +1374,28 @@ final class RegressionUITests: XCTestCase {
     private func clearAndType(_ text: String, into element: XCUIElement) {
         XCTAssertTrue(focusTextInput(element), "Field should accept keyboard focus before clearing.")
         // Park the caret at the END before deleting. A centre tap on a trailing-aligned field
-        // lands left of the text, and backspace at position 0 deletes nothing.
-        element.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
-        element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 80))
+        // lands left of the text, and backspace at position 0 deletes nothing. Even a trailing
+        // tap does not always land past the text (2026-11-28: "15.0010"), so verify the field
+        // is empty and retry, rather than trusting one tap.
+        let placeholder = element.placeholderValue
+        // Preferred: long-press → Select All, then the typed text replaces the selection. On a
+        // trailing-aligned decimal field no tap position puts the caret after the text (video
+        // frame, 2026-11-28: caret before "10"), and the decimal pad has no arrow keys.
+        let initial = (element.value as? String) ?? ""
+        if !initial.isEmpty && initial != placeholder {
+            element.press(forDuration: 1.0)
+            let selectAll = app.menuItems["Select All"].firstMatch
+            if selectAll.waitForExistence(timeout: 2) {
+                selectAll.tap()
+                element.typeText(XCUIKeyboardKey.delete.rawValue)
+            }
+        }
+        for _ in 0..<4 {
+            let current = (element.value as? String) ?? ""
+            if current.isEmpty || current == placeholder { break }
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+            element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40))
+        }
         element.typeText(text)
     }
 

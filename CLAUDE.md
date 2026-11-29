@@ -102,6 +102,20 @@ the watcher may not pick it up until `/hooks` is opened once or the session rest
 
 
 
+## Recent Fix Log — 2026-11-28 (later) — EDIT-02: editing twice conflicted with yourself
+
+With EDIT-01 fixed, the owner hit *"Vijay Goyal changed this expense while you were editing"* on a
+second edit. `ExpenseDetailView` kept the `expense` it was opened with, and Home opens it with **no
+`onUpdated`**, so the second save sent the pre-save `updated_at`. It now keeps `savedExpense` and
+reads `current` everywhere. Detail in `AUDIT_REPORT.md` → `EDIT-02`.
+
+### Key Pattern — a screen must not depend on its caller to refresh its own write's result
+If a screen writes a row and must read that row again (a token, an amount), it keeps what the write
+returned. A callback the parent may or may not pass is not a contract. One of the two callers
+(GroupDetailView) passed it, which is why the defect only appeared from Home.
+
+---
+
 ## Recent Fix Log — 2026-11-28 (latest) — EDIT-01: Save in the expense editor was dead on iOS 27
 
 `testExpenseEditSendsConcurrencyTokenRegression` had failed since 2026-11-26. Its message said

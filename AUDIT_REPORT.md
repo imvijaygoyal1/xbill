@@ -2428,3 +2428,28 @@ simulators: Shady Spade Test iPhone 17, iOS 27.0
 (`TestResults/Coverage/2026.11.28_18-31-22-regression-ui.xcresult`). Disposable groups were purged
 and verified with `rows: []` after each run. Screen recording and logs from the failing run are in the earlier
 `2026.11.26_15-17-17-regression-ui.xcresult` bundle.
+
+
+## EDIT-02 — a second edit conflicted with the user's own first edit (2026-11-28)
+
+Reported from the owner's phone while testing the EDIT-01 fix: *"Vijay Goyal changed this expense
+while you were editing. It is now Test, $15.00. Your changes weren't saved."* Nobody else was
+editing. CLAUDE.md lists a conflict with no other editor as the failure to watch for once CONC-01
+shipped, because a guard that fires when nobody else is editing teaches people to ignore it.
+
+| ID | File | Issue | Status | Fix |
+|---|---|---|---|---|
+| EDIT-02 | `xBill/Views/Expenses/ExpenseDetailView.swift` | The screen held `let expense` and never replaced it after a save. `expense.updatedAt` is the concurrency token. `GroupDetailView` passes `onUpdated` and the pushed screen is rebuilt with the saved row, but **Home → Recent Expenses passes no `onUpdated`**, so after the first save the screen kept the pre-save token. The second save then raised `XB409` against the user's own edit. The same stale value also fed `SplitCalculator.rescale(from:)` (the old amount), and after a conflict a retry would conflict again forever. | ✅ Fixed on `main`. Not yet seen on a device | `@State savedExpense` holds the row as last saved or re-read (`saved` after a successful save, `fresh` after a conflict), and `current` (`savedExpense ?? expense`) is read everywhere. `.onChange(of: expense)` clears it, so a caller that does push a newer row wins. |
+| EDIT-02b | `xBillUITests/RegressionUITests.swift` | No test made two edits in a row, and no test edited from Home. | ✅ Fixed | `testExpenseEditSendsConcurrencyTokenRegression` now makes a second edit (group path). New `testExpenseEditTwiceFromHomeRegression` covers Home. `clearAndType` uses long-press → Select All: on the trailing-aligned decimal field no tap puts the caret after the text (video frame: caret before `10`, giving `15.0010`). |
+
+**Evidence:** the owner's exact message was reproduced through Home (first edit to $15.00 saved,
+second conflicted), and the same sequence via the group screen passed. Those two results are what
+isolate the missing `onUpdated` as the cause. With the fix: Home test passes, and the group test
+passes with a temporary log showing the second save carrying the first save's new `updated_at`.
+
+**Full regression 2026-11-28 20:30:** 22/24, both failures read from the recordings rather than
+assumed. (1) The Home test was covered by the notification prompt after its relaunch: my test's
+omission, now fixed. (2) `testSettleUpLedgerWriteRegression`: the payment was recorded and shown
+correctly but sat behind the floating search bar, so `scrollUntilHittable` gave up. That's a
+test-scrolling issue on a screen neither change touches; it had passed 3/3 earlier the same day.
+Rerun of both in isolation: **2/2** (`2026.11.29_00-25-06-rerun-two.xcresult`).

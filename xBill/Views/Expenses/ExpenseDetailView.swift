@@ -12,6 +12,14 @@ private let logger = Logger(subsystem: "com.vijaygoyal.xbill", category: "Expens
 
 struct ExpenseDetailView: View {
     let expense: Expense
+    /// EDIT-02: the row as this screen last saved or re-read it. `expense` is what the caller passed
+    /// in, and not every caller passes an update back: Home builds this screen with no `onUpdated`.
+    /// Reading the token from `expense` after a save therefore sent the PRE-save `updated_at`, and
+    /// the second edit conflicted with the user's own first one ("<you> changed this expense while
+    /// you were editing"). It also rescaled the splits from the stale amount. Everything here reads
+    /// `current`, never `expense`.
+    @State private var savedExpense: Expense?
+    private var current: Expense { savedExpense ?? expense }
     let members: [User]
     let currency: String
     let groupName: String
@@ -64,17 +72,17 @@ struct ExpenseDetailView: View {
             // Header
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(expense.category.displayName, systemImage: expense.category.systemImage)
+                    Label(current.category.displayName, systemImage: current.category.systemImage)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
 
-                    Text(expense.amount.formatted(currencyCode: currency))
+                    Text(current.amount.formatted(currencyCode: currency))
                         .font(.largeTitle.bold())
 
                     // Show original foreign currency amount if applicable
-                    if let origAmount = expense.originalAmount,
-                       let origCurrency = expense.originalCurrency,
+                    if let origAmount = current.originalAmount,
+                       let origCurrency = current.originalCurrency,
                        origCurrency != currency {
                         Text("Originally \(origAmount.formatted(currencyCode: origCurrency))")
                             .font(.caption)
@@ -84,8 +92,8 @@ struct ExpenseDetailView: View {
                     HStack {
                         Text("Paid by")
                             .foregroundStyle(.secondary)
-                        let payerName = expense.payerID.map { memberName($0) } ?? "Unknown"
-                        AvatarView(name: payerName, url: expense.payerID.flatMap { memberAvatar($0) }, size: 22)
+                        let payerName = current.payerID.map { memberName($0) } ?? "Unknown"
+                        AvatarView(name: payerName, url: current.payerID.flatMap { memberAvatar($0) }, size: 22)
                         Text(payerName)
                             .fontWeight(.semibold)
                     }
@@ -95,7 +103,7 @@ struct ExpenseDetailView: View {
                     // on another member's behalf. Silent in the ordinary case — the payer recording
                     // their own expense — so it reads as an exception, not as noise on every row.
                     // `createdBy` is nil on rows predating 055, which is also correctly silent.
-                    if expense.wasRecordedBySomeoneElse, let recorder = expense.createdBy {
+                    if current.wasRecordedBySomeoneElse, let recorder = current.createdBy {
                         HStack(spacing: 4) {
                             Image(systemName: "square.and.pencil")
                                 .symbolRenderingMode(.hierarchical)
@@ -108,7 +116,7 @@ struct ExpenseDetailView: View {
                         .accessibilityLabel("Added by \(memberName(recorder)), who is not the payer")
                     }
 
-                    Text(expense.createdAt.shortFormatted)
+                    Text(current.createdAt.shortFormatted)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -116,7 +124,7 @@ struct ExpenseDetailView: View {
             }
 
             // Notes
-            if let notes = expense.notes, !notes.isEmpty {
+            if let notes = current.notes, !notes.isEmpty {
                 Section("Notes") {
                     Text(notes)
                         .font(.subheadline)
@@ -177,7 +185,7 @@ struct ExpenseDetailView: View {
             commentInputBar
         }
         .accessibilityIdentifier("xBill.expenseDetail.screen")
-        .navigationTitle(expense.title)
+        .navigationTitle(current.title)
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -204,25 +212,29 @@ struct ExpenseDetailView: View {
         .task {
             isLoading = true
             isLoadingComments = true
-            async let fetchedSplits   = ExpenseService.shared.fetchSplits(expenseID: expense.id)
-            async let fetchedComments = CommentService.shared.fetchComments(expenseID: expense.id)
+            async let fetchedSplits   = ExpenseService.shared.fetchSplits(expenseID: current.id)
+            async let fetchedComments = CommentService.shared.fetchComments(expenseID: current.id)
             do { splits   = try await fetchedSplits   } catch { self.error = AppError.from(error) }
             do { comments = try await fetchedComments } catch { self.error = AppError.from(error) }
             isLoading = false
             isLoadingComments = false
         }
-        .task(id: expense.id) {
+        .onChange(of: expense) { _, _ in
+            // A caller that DOES push updates (GroupDetailView) is newer than anything kept here.
+            savedExpense = nil
+        }
+        .task(id: current.id) {
             do {
-                let stream = try await CommentService.shared.commentChanges(expenseID: expense.id)
+                let stream = try await CommentService.shared.commentChanges(expenseID: current.id)
                 for await _ in stream {
                     do {
-                        comments = try await CommentService.shared.fetchComments(expenseID: expense.id)
+                        comments = try await CommentService.shared.fetchComments(expenseID: current.id)
                     } catch {
                         logger.error("Comment refresh after realtime event failed: \(error, privacy: .public)")
                     }
                 }
             } catch {
-                logger.error("Realtime comment subscription failed for expense \(expense.id, privacy: .public): \(error, privacy: .public)")
+                logger.error("Realtime comment subscription failed for expense \(current.id, privacy: .public): \(error, privacy: .public)")
             }
         }
         .confirmationDialog("Delete this expense?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
@@ -428,7 +440,7 @@ struct ExpenseDetailView: View {
     /// Seeded fresh each time so a cancelled edit leaves nothing behind.
     /// The amount currently typed into the sheet, for validating against as it changes.
     private var editedAmount: Decimal {
-        Decimal(string: editAmountText.replacingOccurrences(of: ",", with: ".")) ?? expense.amount
+        Decimal(string: editAmountText.replacingOccurrences(of: ",", with: ".")) ?? current.amount
     }
 
     /// Hoisted out of the row's argument list: an inline ternary there exceeded the
@@ -438,20 +450,20 @@ struct ExpenseDetailView: View {
     }
 
     private func seedSplitEditor() {
-        let total = Decimal(string: editAmountText.replacingOccurrences(of: ",", with: ".")) ?? expense.amount
+        let total = Decimal(string: editAmountText.replacingOccurrences(of: ",", with: ".")) ?? current.amount
         splitEditor  = SplitEditor.forEditing(existingSplits: splits, members: members, total: total)
         splitsEdited = false
     }
 
     private func openEditSheet() {
-        editTitle      = expense.title
-        var amountCopy = expense.amount
+        editTitle      = current.title
+        var amountCopy = current.amount
         var rounded    = Decimal()
         NSDecimalRound(&rounded, &amountCopy, 2, .bankers)
         editAmountText = "\(rounded)"
-        editCategory   = expense.category
-        editNotes      = expense.notes ?? ""
-        editPayerID    = expense.payerID
+        editCategory   = current.category
+        editNotes      = current.notes ?? ""
+        editPayerID    = current.payerID
         seedSplitEditor()
         isEditing      = true
     }
@@ -463,9 +475,9 @@ struct ExpenseDetailView: View {
             Please review this content report.
 
             Group: \(groupName)
-            Group ID: \(expense.groupID.uuidString)
-            Expense: \(expense.title)
-            Expense ID: \(expense.id.uuidString)
+            Group ID: \(current.groupID.uuidString)
+            Expense: \(current.title)
+            Expense ID: \(current.id.uuidString)
             Reporting user ID: \(currentUserID.uuidString)
 
             Describe the issue:
@@ -481,8 +493,8 @@ struct ExpenseDetailView: View {
     /// exactly the one most likely to race. So a nil forces a re-read instead of reaching the
     /// server as "no check".
     private func currentToken() async throws -> String? {
-        if let token = expense.updatedAt { return token }
-        return try await ExpenseService.shared.fetchExpense(id: expense.id).updatedAt
+        if let token = current.updatedAt { return token }
+        return try await ExpenseService.shared.fetchExpense(id: current.id).updatedAt
     }
 
     /// Refuse-and-reload. Nothing is merged and nothing is invented: the user sees the current
@@ -494,9 +506,10 @@ struct ExpenseDetailView: View {
     private func handleEditConflict() async {
         isEditing = false
         do {
-            let fresh = try await ExpenseService.shared.fetchExpense(id: expense.id)
-            let freshSplits = try await ExpenseService.shared.fetchSplits(expenseID: expense.id)
+            let fresh = try await ExpenseService.shared.fetchExpense(id: current.id)
+            let freshSplits = try await ExpenseService.shared.fetchSplits(expenseID: current.id)
             splits = freshSplits
+            savedExpense = fresh
             onUpdated?(fresh)
 
             let who = fresh.updatedBy.flatMap { id in
@@ -518,20 +531,20 @@ struct ExpenseDetailView: View {
         isSaving = true
         defer { isSaving = false }
         let updated = Expense(
-            id:                   expense.id,
-            groupID:              expense.groupID,
+            id:                   current.id,
+            groupID:              current.groupID,
             title:                editTitle.trimmingCharacters(in: .whitespaces),
             amount:               amount,
             currency:             currency,
             payerID:              payerID,
             category:             editCategory,
             notes:                editNotes.isEmpty ? nil : editNotes,
-            receiptURL:           expense.receiptURL,
-            originalAmount:       expense.originalAmount,
-            originalCurrency:     expense.originalCurrency,
-            recurrence:           expense.recurrence,
-            nextOccurrenceDate:   expense.nextOccurrenceDate,
-            createdAt:            expense.createdAt
+            receiptURL:           current.receiptURL,
+            originalAmount:       current.originalAmount,
+            originalCurrency:     current.originalCurrency,
+            recurrence:           current.recurrence,
+            nextOccurrenceDate:   current.nextOccurrenceDate,
+            createdAt:            current.createdAt
         )
         do {
             // Two paths, deliberately.
@@ -563,16 +576,17 @@ struct ExpenseDetailView: View {
                     return
                 }
                 splits = chosen.map {
-                    Split(id: UUID(), expenseID: expense.id, userID: $0.userID,
+                    Split(id: UUID(), expenseID: current.id, userID: $0.userID,
                           amount: $0.amount)
                 }
+                savedExpense = saved
                 onUpdated?(saved)
                 isEditing = false
                 return
             }
 
             let rescaled = SplitCalculator.rescale(splits: splits,
-                                                   from: expense.amount,
+                                                   from: current.amount,
                                                    to: amount,
                                                    payerID: payerID)
             guard let rescaled else {
@@ -601,7 +615,8 @@ struct ExpenseDetailView: View {
                 return
             }
             splits = rescaled
-            onUpdated?(saved)
+            savedExpense = saved
+                onUpdated?(saved)
             isEditing = false
         } catch {
             self.error = AppError.from(error)
@@ -616,11 +631,11 @@ struct ExpenseDetailView: View {
         do {
             let commenterName = members.first(where: { $0.id == currentUserID })?.displayName ?? "Someone"
             let comment = try await CommentService.shared.addComment(
-                expenseID:     expense.id,
+                expenseID:     current.id,
                 userID:        currentUserID,
                 text:          text,
-                expenseTitle:  expense.title,
-                groupID:       expense.groupID,
+                expenseTitle:  current.title,
+                groupID:       current.groupID,
                 groupName:     groupName,
                 commenterName: commenterName
             )
