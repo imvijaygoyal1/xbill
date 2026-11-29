@@ -13,7 +13,7 @@ UITEST_CREDENTIALS_PLIST="${PROJECT_ROOT}/xBillUITests/UITestCredentials.plist"
 usage() {
   cat <<'USAGE'
 Usage:
-  scripts/run-coverage.sh [unit|widget|full|regression-ui] [--destination DESTINATION]
+  scripts/run-coverage.sh [unit|widget|full|regression-ui] [--destination DESTINATION] [--only TESTMETHOD]
 
 Modes:
   unit           Run xBillTests only. Fastest reliable coverage signal. Default.
@@ -52,6 +52,12 @@ while [[ $# -gt 0 ]]; do
         exit 2
       fi
       DESTINATION="$2"
+      shift 2
+      ;;
+    --only)
+      # One RegressionUITests method, still through the fixture reset and group purge —
+      # a bare xcodebuild skips both and leaves the shared ledger fixture dirty.
+      ONLY_TEST="$2"
       shift 2
       ;;
     -h|--help)
@@ -174,7 +180,7 @@ case "${MODE}" in
   regression-ui)
     prepare_ui_test_credentials
     SHOULD_CLEAN_UI_TEST_GROUPS="true"
-    XCODEBUILD_ARGS+=(-only-testing:xBillUITests/RegressionUITests)
+    XCODEBUILD_ARGS+=(-only-testing:xBillUITests/RegressionUITests${ONLY_TEST:+/${ONLY_TEST}})
     ;;
   full)
     prepare_ui_test_credentials

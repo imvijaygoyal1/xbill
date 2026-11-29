@@ -102,7 +102,26 @@ the watcher may not pick it up until `/hooks` is opened once or the session rest
 
 
 
+## Recent Fix Log — 2026-11-29 — EDIT-03: EDIT-02 was not fixed; reopening from Home conflicted
+
+The owner hit the conflict alert again on 1.8 (10). The phone log plus a read-only DB check showed
+the alert 30 s after their own successful save. **Cause:** Home's realtime channel never watches
+`expenses` and Home passes no `onUpdated`, so Recent Expenses keeps the pre-edit row, and
+reopening the expense from there starts a new screen with the stale token. EDIT-02's fix lived
+only as long as one screen. `openEditSheet()` now re-reads the expense and its splits from the server
+before seeding the editor. The Home test now reopens from Home: RED before the fix, GREEN after.
+`run-coverage.sh --only <test>` reruns one regression test through the harness. Detail:
+`AUDIT_REPORT.md` → `EDIT-03`.
+
+### Key Pattern — the token must come from the version the user starts editing, not from the caller
+Any list can be stale (Home, cache, offline). Read the row when editing begins; conflicts then
+mean what they say: someone changed it while the sheet was open.
+
+---
+
 ## Recent Fix Log — 2026-11-28 (later) — EDIT-02: editing twice conflicted with yourself
+
+⚠️ **Superseded in part by EDIT-03 (2026-11-29):** this fix covered only edits on one screen.
 
 With EDIT-01 fixed, the owner hit *"Vijay Goyal changed this expense while you were editing"* on a
 second edit. `ExpenseDetailView` kept the `expense` it was opened with, and Home opens it with **no

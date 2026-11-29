@@ -2439,7 +2439,7 @@ shipped, because a guard that fires when nobody else is editing teaches people t
 
 | ID | File | Issue | Status | Fix |
 |---|---|---|---|---|
-| EDIT-02 | `xBill/Views/Expenses/ExpenseDetailView.swift` | The screen held `let expense` and never replaced it after a save. `expense.updatedAt` is the concurrency token. `GroupDetailView` passes `onUpdated` and the pushed screen is rebuilt with the saved row, but **Home → Recent Expenses passes no `onUpdated`**, so after the first save the screen kept the pre-save token. The second save then raised `XB409` against the user's own edit. The same stale value also fed `SplitCalculator.rescale(from:)` (the old amount), and after a conflict a retry would conflict again forever. | ✅ Fixed on `main`. Not yet seen on a device | `@State savedExpense` holds the row as last saved or re-read (`saved` after a successful save, `fresh` after a conflict), and `current` (`savedExpense ?? expense`) is read everywhere. `.onChange(of: expense)` clears it, so a caller that does push a newer row wins. |
+| EDIT-02 | `xBill/Views/Expenses/ExpenseDetailView.swift` | The screen held `let expense` and never replaced it after a save. `expense.updatedAt` is the concurrency token. `GroupDetailView` passes `onUpdated` and the pushed screen is rebuilt with the saved row, but **Home → Recent Expenses passes no `onUpdated`**, so after the first save the screen kept the pre-save token. The second save then raised `XB409` against the user's own edit. The same stale value also fed `SplitCalculator.rescale(from:)` (the old amount), and after a conflict a retry would conflict again forever. | ⚠️ Partial — covered only the same-screen case; **failed on the owner's device 2026-11-29, see EDIT-03** | `@State savedExpense` holds the row as last saved or re-read (`saved` after a successful save, `fresh` after a conflict), and `current` (`savedExpense ?? expense`) is read everywhere. `.onChange(of: expense)` clears it, so a caller that does push a newer row wins. |
 | EDIT-02b | `xBillUITests/RegressionUITests.swift` | No test made two edits in a row, and no test edited from Home. | ✅ Fixed | `testExpenseEditSendsConcurrencyTokenRegression` now makes a second edit (group path). New `testExpenseEditTwiceFromHomeRegression` covers Home. `clearAndType` uses long-press → Select All: on the trailing-aligned decimal field no tap puts the caret after the text (video frame: caret before `10`, giving `15.0010`). |
 
 **Evidence:** the owner's exact message was reproduced through Home (first edit to $15.00 saved,
@@ -2464,3 +2464,26 @@ alone (**1/1**, `2026.11.29_*-settleup-rerun.xcresult`), followed by the same re
 (`unexpected_remaining: 0`). **Lesson: rerun regression tests through `run-coverage.sh`, or run
 `scripts/reset-ledger-regression-fixture.sql` after any bare `xcodebuild` run of the settle-up
 test.** Unit: 564 passed / 0 failed / 1 skipped.
+
+## EDIT-03 — reopening an expense from Home conflicted with the user's own earlier save (2026-11-29)
+
+**EDIT-02 was reported fixed and was not.** The owner tested 1.8 (10) from `74a40e8` on their
+iPhone and hit the same alert. Pulled `Documents/xbill-diagnostics.log` from the phone:
+`alert.presented … ExpenseDetailView.swift:276 … It is now Test, $5.00` at 14:43:40Z (line 276
+proves it was the new build). Live DB, read-only: that expense's `updated_at` was
+`14:43:10.897174Z`, i.e. the owner's own first save 30 s earlier. No `HomeViewModel.realtime.event`
+in between.
+
+| ID | File | Issue | Status | Fix |
+|---|---|---|---|---|
+| EDIT-03 | `xBill/Views/Expenses/ExpenseDetailView.swift` (cause in `HomeViewModel` / `GroupService.groupChanges`) | Home's realtime channel watches only `group_members` and `groups`, never `expenses`, and Home passes no `onUpdated`. So after any expense edit, `vm.recentExpenses` keeps the pre-edit row. Going back and reopening the expense from Recent Expenses builds a new detail screen from that stale row, and its first save sends the stale token and raises `XB409` against the user's own edit. EDIT-02's `savedExpense` lives only as long as one screen, so it could not help. | ✅ Fixed on simulator (Home reopen path). **Not yet confirmed on device** | `openEditSheet()` is now `async`: it re-reads the expense and its splits from the server and seeds the editor from that, so the token describes the version the user is editing, whatever list the screen came from. A change made by someone else while the sheet is open still conflicts. If offline, it uses what is on screen. The detail screen's `.task` also re-reads the expense so it stops displaying the pre-edit amount. |
+| EDIT-03b | `xBillUITests/RegressionUITests.swift` | `testExpenseEditTwiceFromHomeRegression` edited twice on one screen. The Gate 0 steps given to the owner said "go to Home and edit again", which no test did. | ✅ Fixed | The test now goes back, reopens the row from Home and edits a third time. **RED** on the pre-fix code with the owner's message (`…changed this expense… It is now HomeEdit …, $20.00`); **GREEN 1/1** with the fix (`2026.11.29_10-05-48-regression-ui.xcresult`). |
+| EDIT-03c | `scripts/run-coverage.sh` | Re-running one regression test needed bare `xcodebuild`, which skips the ledger fixture reset and group purge (the EDIT-02 dirty-fixture failure). | ✅ Fixed | `--only <testMethod>` runs one `RegressionUITests` method through the harness. |
+
+**Verification:** unit **564 passed / 0 failed / 1 skipped** (`2026.11.29_10-10-39-unit.xcresult`; the skip is the opt-in `LineCaptureAnalysis`). Full regression **24/24** (`2026.11.29_10-11-43-regression-ui.xcresult`), both edit tests passed by name. Device: pending the owner's check.
+
+**Lesson:** a fix verified against *a* reproduction is not verified against *the user's*. Any step
+handed to the owner for a device check must first exist as a passing automated test.
+
+**Not changed, noted:** Home still shows the pre-edit amount in Recent Expenses until its next load.
+Subscribing Home's channel to `expenses` would fix the list itself; it is a separate change.

@@ -52,6 +52,7 @@ struct ExpenseDetailView: View {
     /// the stored data cannot otherwise describe.
     @State private var splitsEdited = false
     @State private var isSaving = false
+    @State private var isPreparingEdit = false
 
     // Delete state
     @State private var showDeleteConfirm = false
@@ -193,7 +194,7 @@ struct ExpenseDetailView: View {
                     Button { reportExpense() } label: {
                         Label("Report Content", systemImage: "exclamationmark.bubble")
                     }
-                    Button { openEditSheet() } label: {
+                    Button { Task { await openEditSheet() } } label: {
                         Label("Edit Expense", systemImage: "pencil")
                     }
                     .accessibilityIdentifier("xBill.expenseDetail.editButton")
@@ -214,6 +215,10 @@ struct ExpenseDetailView: View {
             isLoadingComments = true
             async let fetchedSplits   = ExpenseService.shared.fetchSplits(expenseID: current.id)
             async let fetchedComments = CommentService.shared.fetchComments(expenseID: current.id)
+            // EDIT-03: the caller's copy may predate the user's own earlier edit (Home's list is
+            // not refreshed by an expense write), so show what the server holds now.
+            async let fetchedExpense  = ExpenseService.shared.fetchExpense(id: current.id)
+            if let fresh = try? await fetchedExpense { savedExpense = fresh }
             do { splits   = try await fetchedSplits   } catch { self.error = AppError.from(error) }
             do { comments = try await fetchedComments } catch { self.error = AppError.from(error) }
             isLoading = false
@@ -455,7 +460,22 @@ struct ExpenseDetailView: View {
         splitsEdited = false
     }
 
-    private func openEditSheet() {
+    /// EDIT-03: the editor starts from the SERVER's current row, not from whatever copy this
+    /// screen was opened with. The token sent on save must describe the version the user is
+    /// editing; a caller's list (Home's Recent Expenses is not refreshed by an expense write) can
+    /// hold a version from before the user's own last save, and every save from it then reports
+    /// a conflict with themselves. Changes made by someone else WHILE the sheet is open still
+    /// conflict, which is the guard's purpose. Offline, it falls back to what is on screen.
+    private func openEditSheet() async {
+        guard !isPreparingEdit else { return }
+        isPreparingEdit = true
+        defer { isPreparingEdit = false }
+        async let fetchedExpense = ExpenseService.shared.fetchExpense(id: current.id)
+        async let fetchedSplits  = ExpenseService.shared.fetchSplits(expenseID: current.id)
+        if let fresh = try? await fetchedExpense, let freshSplits = try? await fetchedSplits {
+            savedExpense = fresh
+            splits       = freshSplits
+        }
         editTitle      = current.title
         var amountCopy = current.amount
         var rounded    = Decimal()

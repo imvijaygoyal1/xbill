@@ -212,6 +212,16 @@ final class RegressionUITests: XCTestCase {
 
         try editOpenExpenseAmount(to: "15.00", attempt: "first")
         try editOpenExpenseAmount(to: "20.00", attempt: "second")
+
+        // EDIT-03 (owner's iPhone, 2026-11-29): go BACK to Home and reopen the same expense.
+        // Home's realtime stream does not watch `expenses`, and Home passes no `onUpdated`, so
+        // its row still holds the pre-edit token. Reopening it must not conflict with the
+        // user's own earlier save.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(homeRow.waitForExistence(timeout: 6), "Home row should be visible after going back.")
+        for _ in 0..<8 where !homeRow.isHittable { app.swipeUp() }
+        homeRow.tap()
+        try editOpenExpenseAmount(to: "25.00", attempt: "reopened-from-Home")
     }
 
     /// Edits the amount of the expense whose detail screen is open, and asserts the save completed
