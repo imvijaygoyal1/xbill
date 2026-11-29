@@ -48,8 +48,8 @@ supabase migration list --linked
 Expected:
 
 - Local and remote migration numbers match.
-- Current expected latest migration: **`059`** (`get_group_balances`, deployed for v1.8).
-  Verify local = remote through 059 immediately before release; do not rely on this document as proof
+- Current expected latest migration: **`060`** (`expense_conflict_vs_permission`, deployed
+  2026-11-29 for v1.8). Verify local = remote through 060 immediately before release; do not rely on this document as proof
   of live state.
 
 > This line has been stale before — it read `041` from 2026-08-01 until 2026-09-03 while thirteen

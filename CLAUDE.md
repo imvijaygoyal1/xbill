@@ -108,7 +108,7 @@ From the owner's device test of EDIT-03. (1) **A permission refusal came back as
 Migration 051's existence check runs under SELECT RLS and the UPDATE under UPDATE RLS, so editing
 an expense you neither paid nor recorded said "changed by someone else". The client now shows Edit
 and Delete only when `Expense.canBeModified(by:)` holds, and `AppError.classifyEditRefusal` turns an
-`XB409` with an unmoved token into a permission message. The server fix is proposed, not applied.
+`XB409` with an unmoved token into a permission message. Migration **060** (deployed 2026-11-29) fixes it server-side for every client: it classifies by token (`updated_at IS DISTINCT FROM p_expected_updated_at`) instead of existence.
 (2) Home never heard about expense writes. `expenses` is not in the realtime publication, so
 `GroupDetailView.onExpensesChanged` and Home's own callbacks now force `loadAll`. (3) Delete from Home
 deleted nothing. (4) "Unresponsive after edit" is **not reproduced**; a DEBUG main-thread watchdog
