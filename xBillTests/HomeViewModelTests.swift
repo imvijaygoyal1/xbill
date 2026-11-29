@@ -108,7 +108,12 @@ final class FakeHomeExpenseService: HomeExpenseDataProviding {
         splits.filter { expenseIDs.contains($0.expenseID) }
     }
 
-    func deleteExpense(id: UUID) async throws {}
+    private(set) var deletedExpenseIDs: [UUID] = []
+    var deleteError: Error?
+    func deleteExpense(id: UUID) async throws {
+        if let deleteError { throw deleteError }
+        deletedExpenseIDs.append(id)
+    }
     func fetchDueRecurringExpenses(groupID: UUID) async throws -> [Expense] { [] }
     func createRecurringInstance(templateID: UUID, expectedNextOccurrence: Date,
                                  newNextOccurrence: Date) async throws -> Expense? { nil }
@@ -616,3 +621,35 @@ struct HomeViewModelServerBalanceTests {
         #expect(vm.errorAlert?.title == "Some balances may be stale")
     }
 }
+
+// MARK: - deleteExpense (EDIT-04)
+
+@Suite("HomeViewModel — deleteExpense", .serialized)
+@MainActor
+struct HomeViewModelDeleteTests {
+
+    @Test("Delete from Home actually deletes, then reloads")
+    func deleteReachesTheServerAndReloads() async {
+        let fixture = HomeFixture()
+        let vm = fixture.makeViewModel()
+        await vm.loadCurrentUser()
+        let before = fixture.groups.fetchGroupsCount
+        let id = UUID()
+        await vm.deleteExpense(id: id)
+        #expect(fixture.expenses.deletedExpenseIDs == [id])
+        #expect(fixture.groups.fetchGroupsCount > before, "Home must reload so the row disappears")
+        #expect(vm.errorAlert == nil)
+    }
+
+    @Test("A refused delete is reported, not swallowed")
+    func refusedDeleteIsReported() async {
+        struct Refused: Error {}
+        let fixture = HomeFixture()
+        fixture.expenses.deleteError = Refused()
+        let vm = fixture.makeViewModel()
+        await vm.loadCurrentUser()
+        await vm.deleteExpense(id: UUID())
+        #expect(vm.errorAlert != nil)
+    }
+}
+

@@ -175,7 +175,8 @@ struct GroupListView: View {
                     onGroupStatusChanged: {
                         await vm.refresh()
                         await vm.loadArchivedGroups()
-                    }
+                    },
+                    onExpensesChanged: { await vm.loadAll(force: true) }
                 )
             }
         }

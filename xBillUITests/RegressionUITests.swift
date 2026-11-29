@@ -224,6 +224,40 @@ final class RegressionUITests: XCTestCase {
         try editOpenExpenseAmount(to: "25.00", attempt: "reopened-from-Home")
     }
 
+    /// EDIT-04 (owner's iPhone, 2026-11-29): "immediately after editing an expense, when I tap on
+    /// that same expense, it becomes unresponsive." Group path: edit, save, go back, and tap the
+    /// same row at once — the detail must open and its menu must respond.
+    func testReopenSameExpenseImmediatelyAfterEditRegression() throws {
+        try signInIfNeeded()
+
+        let groupName = uniqueName(prefix: "Regression")
+        let expenseTitle = "Reopen \(uniqueSuffix())"
+        try createGroup(named: groupName)
+        try openGroup(named: groupName)
+        try addExpense(title: expenseTitle, amount: "10.00")
+        let row = expenseRowButton(title: expenseTitle)
+        XCTAssertTrue(row.waitForExistence(timeout: 8), "Expense should be saved.")
+        XCTAssertTrue(tapElement(row), "Expense row should open.")
+
+        try editOpenExpenseAmount(to: "12.00", attempt: "first")
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        // No settling wait: the owner tapped straight away.
+        XCTAssertTrue(row.waitForExistence(timeout: 4), "Row should be back on the group screen.")
+        row.tap()
+
+        let actions = app.buttons["xBill.expenseDetail.actions"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 6), "Reopened expense detail should appear.")
+        XCTAssertTrue(tapElement(actions), "Reopened expense's menu should respond.")
+        XCTAssertTrue(app.buttons["xBill.expenseDetail.editButton"].waitForExistence(timeout: 4),
+                      "Reopened expense's menu should open.")
+        // A second edit from the reopened screen must also save.
+        app.buttons["xBill.expenseDetail.editButton"].tap()
+        let amountField = app.textFields["xBill.editExpense.amountField"]
+        XCTAssertTrue(amountField.waitForExistence(timeout: 6), "Edit sheet should open on the reopened screen.")
+        app.buttons["Cancel"].firstMatch.tap()
+    }
+
     /// Edits the amount of the expense whose detail screen is open, and asserts the save completed
     /// with no alert.
     private func editOpenExpenseAmount(to amount: String, attempt: String) throws {

@@ -211,6 +211,19 @@ final class HomeViewModel {
 
     func refresh() async { await loadAll() }
 
+    /// EDIT-04: Home's expense detail had no delete at all — `ExpenseDetailView` only calls
+    /// `onDeleted`, and Home passed none, so Delete dismissed the screen and removed nothing.
+    func deleteExpense(id: UUID) async {
+        do {
+            try await expenseService.deleteExpense(id: id)
+        } catch {
+            guard !AppError.isSilent(error) else { return }
+            errorAlert = ErrorAlert(title: "Couldn't delete expense", message: error.localizedDescription)
+            return
+        }
+        await loadAll(force: true)
+    }
+
     func deleteGroup(_ group: BillGroup) async {
         guard !isLoading else { return }
         isLoading = true

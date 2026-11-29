@@ -213,7 +213,11 @@ struct HomeView: View {
                                                 members: entry.members,
                                                 currency: group?.currency ?? entry.expense.currency,
                                                 groupName: group?.name ?? "",
-                                                currentUserID: userID
+                                                currentUserID: userID,
+                                                // EDIT-04: Recent Expenses and the balances must
+                                                // show the edit; nothing else tells Home.
+                                                onUpdated: { _ in Task { await vm.loadAll(force: true) } },
+                                                onDeleted: { Task { await vm.deleteExpense(id: entry.expense.id) } }
                                             )
                                         }
                                     } label: {
@@ -239,7 +243,8 @@ struct HomeView: View {
                 if let userID = vm.currentUser?.id {
                     GroupDetailView(
                         group: group,
-                        currentUserID: userID
+                        currentUserID: userID,
+                        onExpensesChanged: { await vm.loadAll(force: true) }
                     )
                 } else {
                     ProgressView("Loading...")

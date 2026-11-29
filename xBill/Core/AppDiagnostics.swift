@@ -24,7 +24,7 @@ import OSLog
 enum AppDiagnostics {
 
     enum Category: String, Sendable {
-        case payment, auth, balance, lifecycle, sync
+        case payment, auth, balance, lifecycle, sync, edit
     }
 
     #if DEBUG
@@ -165,6 +165,32 @@ enum AppDiagnostics {
             ])
             print(text)
         }
+        #endif
+    }
+
+    /// EDIT-04 (2026-11-29): the owner reported the app "becomes unresponsive" right after an
+    /// edit, and it does not reproduce on the simulator. A tap that never registers and a main
+    /// thread that is blocked look identical to a user; this tells them apart. A background
+    /// thread pings the main queue every second and logs `main.stall` with the duration when a
+    /// ping waits longer than 750 ms. DEBUG only.
+    static func startMainThreadWatchdog() {
+        #if DEBUG
+        let thread = Thread {
+            while true {
+                let sent = Date()
+                let answered = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { answered.signal() }
+                if answered.wait(timeout: .now() + 0.75) == .timedOut {
+                    answered.wait()
+                    let ms = Int(Date().timeIntervalSince(sent) * 1000)
+                    AppDiagnostics.log(.lifecycle, "main.stall", [("ms", ms)])
+                }
+                Thread.sleep(forTimeInterval: 1)
+            }
+        }
+        thread.name = "xBill.mainWatchdog"
+        thread.qualityOfService = .utility
+        thread.start()
         #endif
     }
 

@@ -194,14 +194,17 @@ struct ExpenseDetailView: View {
                     Button { reportExpense() } label: {
                         Label("Report Content", systemImage: "exclamationmark.bubble")
                     }
-                    Button { Task { await openEditSheet() } } label: {
-                        Label("Edit Expense", systemImage: "pencil")
-                    }
-                    .accessibilityIdentifier("xBill.expenseDetail.editButton")
-                    Button(role: .destructive) {
-                        showDeleteConfirm = true
-                    } label: {
-                        Label("Delete Expense", systemImage: "trash")
+                    // EDIT-04: only offer what the server will allow (payer or recorder).
+                    if current.canBeModified(by: currentUserID) {
+                        Button { Task { await openEditSheet() } } label: {
+                            Label("Edit Expense", systemImage: "pencil")
+                        }
+                        .accessibilityIdentifier("xBill.expenseDetail.editButton")
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            Label("Delete Expense", systemImage: "trash")
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -224,6 +227,8 @@ struct ExpenseDetailView: View {
             isLoading = false
             isLoadingComments = false
         }
+        .onAppear { AppDiagnostics.log(.edit, "ExpenseDetail.appear", [("id", current.id.uuidString.prefix(8)), ("canModify", current.canBeModified(by: currentUserID))]) }
+        .onDisappear { AppDiagnostics.log(.edit, "ExpenseDetail.disappear", [("id", current.id.uuidString.prefix(8))]) }
         .onChange(of: expense) { _, _ in
             // A caller that DOES push updates (GroupDetailView) is newer than anything kept here.
             savedExpense = nil
@@ -467,7 +472,11 @@ struct ExpenseDetailView: View {
     /// a conflict with themselves. Changes made by someone else WHILE the sheet is open still
     /// conflict, which is the guard's purpose. Offline, it falls back to what is on screen.
     private func openEditSheet() async {
-        guard !isPreparingEdit else { return }
+        guard !isPreparingEdit else {
+            AppDiagnostics.log(.edit, "ExpenseDetail.openEdit.ignored", [("reason", "already preparing")])
+            return
+        }
+        AppDiagnostics.log(.edit, "ExpenseDetail.openEdit.begin", [("id", current.id.uuidString.prefix(8))])
         isPreparingEdit = true
         defer { isPreparingEdit = false }
         async let fetchedExpense = ExpenseService.shared.fetchExpense(id: current.id)
@@ -486,6 +495,7 @@ struct ExpenseDetailView: View {
         editPayerID    = current.payerID
         seedSplitEditor()
         isEditing      = true
+        AppDiagnostics.log(.edit, "ExpenseDetail.openEdit.shown", [("splits", splits.count)])
     }
 
     private func reportExpense() {
@@ -523,7 +533,7 @@ struct ExpenseDetailView: View {
     /// Presented through this view's own `error` surface, because feedback for a pushed screen
     /// has to be reachable from that screen — an alert raised on the parent is invisible, or
     /// flashes and dies mid-transition.
-    private func handleEditConflict() async {
+    private func handleEditConflict(sentToken: String?) async {
         isEditing = false
         do {
             let fresh = try await ExpenseService.shared.fetchExpense(id: current.id)
@@ -531,6 +541,12 @@ struct ExpenseDetailView: View {
             splits = freshSplits
             savedExpense = fresh
             onUpdated?(fresh)
+
+            // EDIT-04: XB409 with an unmoved token is a permission refusal, not a conflict.
+            if AppError.classifyEditRefusal(sentToken: sentToken, currentToken: fresh.updatedAt) == .notPermitted {
+                error = .validationFailed(AppError.editNotPermittedMessage)
+                return
+            }
 
             let who = fresh.updatedBy.flatMap { id in
                 members.first(where: { $0.id == id })?.displayName
@@ -549,7 +565,11 @@ struct ExpenseDetailView: View {
               let amount = Decimal(string: editAmountText.replacingOccurrences(of: ",", with: ".")),
               amount > .zero else { return }
         isSaving = true
-        defer { isSaving = false }
+        AppDiagnostics.log(.edit, "ExpenseDetail.save.begin", [("id", current.id.uuidString.prefix(8))])
+        defer {
+            isSaving = false
+            AppDiagnostics.log(.edit, "ExpenseDetail.save.end", [("isEditing", isEditing)])
+        }
         let updated = Expense(
             id:                   current.id,
             groupID:              current.groupID,
@@ -592,7 +612,7 @@ struct ExpenseDetailView: View {
                     saved = try await ExpenseService.shared.updateExpenseWithSplits(
                         updated, splits: chosen, expectedUpdatedAt: token)
                 } catch let e where AppError.isEditConflict(e) {
-                    await handleEditConflict()
+                    await handleEditConflict(sentToken: token)
                     return
                 }
                 splits = chosen.map {
@@ -631,7 +651,7 @@ struct ExpenseDetailView: View {
                 saved = try await ExpenseService.shared.updateExpenseWithSplits(
                     updated, splits: inputs, expectedUpdatedAt: token)
             } catch let e where AppError.isEditConflict(e) {
-                await handleEditConflict()
+                await handleEditConflict(sentToken: token)
                 return
             }
             splits = rescaled

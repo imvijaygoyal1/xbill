@@ -161,6 +161,7 @@ struct xBillApp: App {
         // `objc_exception_throw`, and the exception's `reason` — absent from the `.ips`
         // report — is the only place the fault is actually described.
         AppDiagnostics.installUncaughtExceptionLogger()
+        AppDiagnostics.startMainThreadWatchdog()
     }
 
     var body: some Scene {

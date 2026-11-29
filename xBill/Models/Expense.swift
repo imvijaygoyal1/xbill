@@ -50,6 +50,14 @@ struct Expense: Codable, Identifiable, Equatable, Sendable {
         return createdBy != payerID
     }
 
+    /// EDIT-04: whether the server will let `userID` edit or delete this row. Mirrors the live
+    /// RLS on `expenses` (migration 055): UPDATE and DELETE require `auth.uid() = paid_by OR
+    /// auth.uid() = created_by`. Legacy rows have a nil `createdBy`, so only the payer may.
+    /// Offering Edit to anyone else is offering an action that can only fail.
+    func canBeModified(by userID: UUID) -> Bool {
+        payerID == userID || createdBy == userID
+    }
+
     /// Who *recorded* the expense, which may differ from `payerID` — the bookkeeper flow, where one
     /// member enters an expense somebody else paid for (migration 055).
     ///

@@ -112,4 +112,29 @@ struct ExpenseRecorderTests {
         #expect(expense.payerID == nil)
         #expect(expense.wasRecordedBySomeoneElse)
     }
+
+    // MARK: - Who may edit (EDIT-04) — mirrors live RLS: payer OR recorder
+
+    private static let stranger = UUID(uuidString: "66666666-6666-6666-6666-666666666666")!
+
+    @Test("the payer may edit a legacy row with no recorder")
+    func payerMayEditLegacyRow() throws {
+        let e = try Self.decode(Self.json(paidBy: "\"\(Self.payer)\"", createdBy: "null"))
+        #expect(e.canBeModified(by: Self.payer))
+    }
+
+    @Test("a member who neither paid nor recorded may not edit (the Chum case)")
+    func strangerMayNotEdit() throws {
+        let legacy = try Self.decode(Self.json(paidBy: "\"\(Self.payer)\"", createdBy: "null"))
+        #expect(!legacy.canBeModified(by: Self.stranger))
+        let recorded = try Self.decode(Self.json(paidBy: "\"\(Self.payer)\"", createdBy: "\"\(Self.recorder)\""))
+        #expect(!recorded.canBeModified(by: Self.stranger))
+    }
+
+    @Test("the recorder may edit an expense someone else paid")
+    func recorderMayEdit() throws {
+        let e = try Self.decode(Self.json(paidBy: "\"\(Self.payer)\"", createdBy: "\"\(Self.recorder)\""))
+        #expect(e.canBeModified(by: Self.recorder))
+        #expect(e.canBeModified(by: Self.payer))
+    }
 }

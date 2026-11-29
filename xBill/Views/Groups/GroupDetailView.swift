@@ -16,6 +16,9 @@ struct GroupDetailView: View {
     @State private var vm: GroupViewModel
     let currentUserID: UUID
     var onGroupStatusChanged: (() async -> Void)?
+    /// EDIT-04: an expense in this group was added, edited or deleted. Home's Recent Expenses and
+    /// balances cannot hear this any other way — `expenses` is not in the realtime publication.
+    var onExpensesChanged: (() async -> Void)?
     @State private var showAddExpense = false
     @State private var showInvite = false
     @State private var showInviteLink = false
@@ -78,10 +81,13 @@ struct GroupDetailView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
-    init(group: BillGroup, currentUserID: UUID, onGroupStatusChanged: (() async -> Void)? = nil) {
+    init(group: BillGroup, currentUserID: UUID,
+         onGroupStatusChanged: (() async -> Void)? = nil,
+         onExpensesChanged: (() async -> Void)? = nil) {
         _vm = State(initialValue: GroupViewModel(group: group))
         self.currentUserID = currentUserID
         self.onGroupStatusChanged = onGroupStatusChanged
+        self.onExpensesChanged = onExpensesChanged
     }
 
     private var filteredExpenses: [Expense] {
@@ -203,6 +209,7 @@ struct GroupDetailView: View {
             .sheet(isPresented: $showAddExpense) {
                 AddExpenseView(group: vm.group, members: vm.activeMembers, currentUserID: currentUserID) { savedExpense in
                     vm.recordCreatedExpense(savedExpense)
+                    Task { await onExpensesChanged?() }
                 }
             }
             .sheet(isPresented: $showGroupSettings) {
@@ -269,7 +276,7 @@ struct GroupDetailView: View {
             ) {
                 Button("Delete", role: .destructive) {
                     guard let expense = expenseToDelete else { return }
-                    Task { await vm.deleteExpense(expense) }
+                    Task { await vm.deleteExpense(expense); await onExpensesChanged?() }
                     expenseToDelete = nil
                 }
                 Button("Cancel", role: .cancel) { expenseToDelete = nil }
@@ -482,8 +489,8 @@ struct GroupDetailView: View {
                                 currency: vm.group.currency,
                                 groupName: vm.group.name,
                                 currentUserID: currentUserID,
-                                onUpdated: { updated in Task { await vm.applySavedExpense(updated) } },
-                                onDeleted: { Task { await vm.deleteExpense(expense) } }
+                                onUpdated: { updated in Task { await vm.applySavedExpense(updated); await onExpensesChanged?() } },
+                                onDeleted: { Task { await vm.deleteExpense(expense); await onExpensesChanged?() } }
                             )
                         } label: {
                             ExpenseRowView(expense: expense, members: vm.members, showAmountBadge: true)

@@ -2486,4 +2486,24 @@ in between.
 handed to the owner for a device check must first exist as a passing automated test.
 
 **Not changed, noted:** Home still shows the pre-edit amount in Recent Expenses until its next load.
-Subscribing Home's channel to `expenses` would fix the list itself; it is a separate change.
+~~Subscribing Home's channel to `expenses` would fix the list itself; it is a separate change.~~
+Fixed the same day as EDIT-04b below; `expenses` is not in the realtime publication, so the fix is a callback.
+
+## EDIT-04 — three defects from the owner's device test of EDIT-03 (2026-11-29)
+
+Phone log at 15:56:46Z: `alert.presented … ExpenseDetailView.swift:281 … Someone changed this
+expense while you were editing. It is now Chum, $2.50`. Live DB, read-only: Chum's `updated_at`
+equals its `created_at` (2026-08-26). Nobody had ever edited it. Its payer is not the owner and
+`created_by` is NULL.
+
+| ID | File | Issue | Status | Fix |
+|---|---|---|---|---|
+| EDIT-04 | `supabase/migrations/051_expense_concurrency.sql` (server), `ExpenseDetailView.swift`, `AppError.swift`, `Expense.swift` | **A permission refusal was reported as an edit conflict.** When the UPDATE matches no row, 051 checks `EXISTS (… WHERE id = p_expense_id)`. That check reads under SELECT RLS (any member), but the UPDATE ran under UPDATE RLS (payer or recorder only). So a member editing someone else's expense got `XB409` "changed by someone else" with nothing changed. Present since 1.6 for every non-payer edit. The app also offered Edit and Delete on every expense. | ✅ Fixed on the client. Server fix proposed, **not applied** (needs approval) | `Expense.canBeModified(by:)` mirrors the live RLS (`paid_by` or `created_by`). Edit and Delete are shown only when it holds. `AppError.classifyEditRefusal`: after `XB409`, re-read the row, and if its token equals the one sent nobody changed it, so show *"Only the person who paid for this expense, or who added it, can change it."* Proposed migration: test `updated_at <> p_expected_updated_at` in the existence check, so older clients get the right error too. |
+| EDIT-04b | `HomeView.swift`, `GroupListView.swift`, `GroupDetailView.swift` | **Home never showed an edit.** `expenses` is not in the `supabase_realtime` publication (only `comments`, `group_members`, `groups`), and nothing told `HomeViewModel` that an expense changed. Recent Expenses and the balances were stale until a lock/unlock reload. | ✅ Fixed | `GroupDetailView.onExpensesChanged` fires after an add, edit or delete. Both group entry points and Home's expense detail call `homeVM.loadAll(force: true)`. |
+| EDIT-04c | `HomeView.swift`, `HomeViewModel.swift` | **Delete from Home deleted nothing.** `ExpenseDetailView`'s Delete only calls `onDeleted`, and Home passed none, so the screen dismissed and the expense stayed. | ✅ Fixed | `HomeViewModel.deleteExpense(id:)` deletes, reports a failure through `errorAlert`, and reloads. |
+| EDIT-04d | (unknown) | Owner: "immediately after editing an expense, when I tap on that same expense, it becomes unresponsive." | ❓ **Not reproduced** | `testReopenSameExpenseImmediatelyAfterEditRegression` (group path, tap at once) **passed 1/1 on the pre-change code**, so no cause is claimed. DEBUG instrumentation added: `AppDiagnostics.startMainThreadWatchdog()` logs `main.stall ms=` when the main thread blocks for more than 750 ms, plus `.edit` events for detail appear/disappear, open-edit begin/shown/ignored and save begin/end. The next device attempt says whether it is a real stall or a tap that never registers. |
+
+**Verification:** unit **572 passed / 0 failed / 1 skipped** (`2026.11.29_11-09-41-unit.xcresult`;
++8 tests: 3 in `ExpenseRecorderTests`, 3 in `EditConflictMappingTests`, 2 in `HomeViewModelDeleteTests`).
+Full regression **25/25** (`2026.11.29_11-10-50-regression-ui.xcresult`), all three edit tests passed
+by name. Release build succeeded. Device: pending.

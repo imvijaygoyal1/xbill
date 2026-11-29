@@ -73,6 +73,26 @@ enum AppError: LocalizedError, Equatable {
         return pg.code == editConflictCode
     }
 
+    /// EDIT-04: what an `XB409` actually means, decided by re-reading the row.
+    ///
+    /// Migration 051 raises `XB409` whenever the UPDATE matched no row *and the row still
+    /// exists*. But the existence check reads under SELECT RLS (any member) while the UPDATE runs
+    /// under UPDATE RLS (payer or recorder only), so a member editing someone else's expense
+    /// gets `XB409` too, with nothing changed. If the token we sent still equals the row's token,
+    /// nobody changed it: the server refused us. Only a moved token is a real conflict.
+    enum EditRefusal: Equatable {
+        case changedBySomeoneElse
+        case notPermitted
+    }
+
+    static func classifyEditRefusal(sentToken: String?, currentToken: String?) -> EditRefusal {
+        guard let sentToken, let currentToken else { return .changedBySomeoneElse }
+        return sentToken == currentToken ? .notPermitted : .changedBySomeoneElse
+    }
+
+    static let editNotPermittedMessage =
+        "Only the person who paid for this expense, or who added it, can change it."
+
     /// Returns true if this error should be silently ignored and never shown to the user.
     static func isSilent(_ error: Error) -> Bool {
         if error is CancellationError { return true }
