@@ -102,6 +102,22 @@ the watcher may not pick it up until `/hooks` is opened once or the session rest
 
 
 
+## Release status — 1.8 (10), 2026-11-29: exported, awaiting owner upload
+
+Archive `~/Library/Developer/Xcode/Archives/2026-11-29/xBill 1.8 (10) 12-40.xcarchive` from
+`834935b`. Full suite on that commit: 625 passed / 0 failed / 1 skipped (opt-in receipt
+benchmark), `TestResults/Coverage/2026.11.29_12-03-09-full.xcresult`. Migrations through 060
+deployed.
+
+The first export failed: Apple had a pending **Program License Agreement** update, and Xcode
+listed no team. The owner accepted the PLA and signed in; the re-export succeeded. Checked on the
+**exported IPA**, not the archive: `aps-environment production`, `get-task-allow false` on the app
+and the widget, signed `Apple Distribution: … (7B5U5LACV3)`, `codesign --verify --deep --strict`
+OK, App Group `group.com.vijaygoyal.xbill` on both targets, 1.8 (10), App Store profile.
+
+Remaining (owner): widget on a real home screen, upload via Organizer (watch for 90717 on the
+transparent `Icon-1024-dark.png`), submit. Tag `v1.8-b10` after submission.
+
 ## Recent Fix Log — 2026-11-29 (later) — EDIT-04: false conflicts on others' expenses; Home never refreshed
 
 From the owner's device test of EDIT-03. (1) **A permission refusal came back as `XB409`.**
@@ -580,7 +596,7 @@ directly — a unit test writing to the simulator's real Spotlight index. Both a
 in the fixture. **Causation not established**; 5 consecutive 532/532 runs after, against 1-in-3
 before. Detail in `AUDIT_REPORT.md` under PERF-01.
 
-**Version is now 1.8 (10).** v1.7 (9) is in review; build 9 is consumed.
+**Version is now 1.8 (10).** v1.7 (9) was approved 2026-09-11; build 9 is consumed.
 
 
 ## Recent Fix Log — 2026-09-10 (latest) — HOME-01, and RACE-01 which it uncovered
