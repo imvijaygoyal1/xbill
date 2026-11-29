@@ -102,7 +102,7 @@ the watcher may not pick it up until `/hooks` is opened once or the session rest
 
 
 
-## Release status — 1.8 (10), 2026-11-29: exported, awaiting owner upload
+## Release status — 1.8 (10), 2026-11-29: SUBMITTED, awaiting review (tag `v1.8-b10` → `834935b`)
 
 Archive `~/Library/Developer/Xcode/Archives/2026-11-29/xBill 1.8 (10) 12-40.xcarchive` from
 `834935b`. Full suite on that commit: 625 passed / 0 failed / 1 skipped (opt-in receipt
@@ -116,7 +116,8 @@ and the widget, signed `Apple Distribution: … (7B5U5LACV3)`, `codesign --verif
 OK, App Group `group.com.vijaygoyal.xbill` on both targets, 1.8 (10), App Store profile.
 
 Remaining (owner): widget on a real home screen, upload via Organizer (watch for 90717 on the
-transparent `Icon-1024-dark.png`), submit. Tag `v1.8-b10` after submission.
+transparent `Icon-1024-dark.png`), submit — **done 2026-11-29**, tagged `v1.8-b10`. Age rating: Location Sharing and Dating
+answered No (no CoreLocation/MapKit in the app or widget). On approval, tag `v1.8-approved`.
 
 ## Recent Fix Log — 2026-11-29 (later) — EDIT-04: false conflicts on others' expenses; Home never refreshed
 
