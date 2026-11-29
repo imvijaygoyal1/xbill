@@ -107,9 +107,7 @@ the watcher may not pick it up until `/hooks` is opened once or the session rest
 `testExpenseEditSendsConcurrencyTokenRegression` had failed since 2026-11-26. Its message said
 PGRST202. **It was never a server problem.** XCUITest reported `Save … Disabled` from the moment the
 sheet opened, and `saveEdit()` never ran. The toolbar was evaluated once with `editTitle == ""`,
-taken from the copy of the parent that the `.sheet` closure captured. It is re-evaluated only when
-one of its own inputs changes: on the device, editing the title enabled Save, while editing only
-the amount, as the test did, never did.
+taken from the copy of the parent that the `.sheet` closure captured, and was never re-evaluated.
 `EditExpenseSaveButton` now reads `@Binding`s. Hidden behind it was a test bug: `clearAndType`
 cleared nothing on a trailing-aligned field (`55.2542.5`). Both are fixed. The test now asserts the
 typed value and `save.isEnabled`, so the failure names its own cause.
