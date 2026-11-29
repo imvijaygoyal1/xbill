@@ -114,6 +114,8 @@ and Delete only when `Expense.canBeModified(by:)` holds, and `AppError.classifyE
 deleted nothing. (4) "Unresponsive after edit" is **not reproduced**; a DEBUG main-thread watchdog
 (`main.stall`) and `.edit` events are in place for the next device run. Detail: `AUDIT_REPORT.md` → `EDIT-04`.
 
+✅ **Device-confirmed 2026-11-29** (EDIT-03 and EDIT-04, owner's iPhone, from the pulled log + DB). Delete-from-Home is unit-tested only.
+
 ### Key Pattern — an existence check under a different RLS policy than the write misclassifies
 "The row exists" was read under SELECT (any member), the write under UPDATE (payer or recorder).
 Classify a failed conditional write by the field the condition tests (the token), not by existence.

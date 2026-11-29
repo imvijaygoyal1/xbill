@@ -2476,7 +2476,7 @@ in between.
 
 | ID | File | Issue | Status | Fix |
 |---|---|---|---|---|
-| EDIT-03 | `xBill/Views/Expenses/ExpenseDetailView.swift` (cause in `HomeViewModel` / `GroupService.groupChanges`) | Home's realtime channel watches only `group_members` and `groups`, never `expenses`, and Home passes no `onUpdated`. So after any expense edit, `vm.recentExpenses` keeps the pre-edit row. Going back and reopening the expense from Recent Expenses builds a new detail screen from that stale row, and its first save sends the stale token and raises `XB409` against the user's own edit. EDIT-02's `savedExpense` lives only as long as one screen, so it could not help. | ✅ Fixed on simulator (Home reopen path). **Not yet confirmed on device** | `openEditSheet()` is now `async`: it re-reads the expense and its splits from the server and seeds the editor from that, so the token describes the version the user is editing, whatever list the screen came from. A change made by someone else while the sheet is open still conflicts. If offline, it uses what is on screen. The detail screen's `.task` also re-reads the expense so it stops displaying the pre-edit amount. |
+| EDIT-03 | `xBill/Views/Expenses/ExpenseDetailView.swift` (cause in `HomeViewModel` / `GroupService.groupChanges`) | Home's realtime channel watches only `group_members` and `groups`, never `expenses`, and Home passes no `onUpdated`. So after any expense edit, `vm.recentExpenses` keeps the pre-edit row. Going back and reopening the expense from Recent Expenses builds a new detail screen from that stale row, and its first save sends the stale token and raises `XB409` against the user's own edit. EDIT-02's `savedExpense` lives only as long as one screen, so it could not help. | ✅ Fixed. **Device-confirmed 2026-11-29** (see EDIT-04 verification) | `openEditSheet()` is now `async`: it re-reads the expense and its splits from the server and seeds the editor from that, so the token describes the version the user is editing, whatever list the screen came from. A change made by someone else while the sheet is open still conflicts. If offline, it uses what is on screen. The detail screen's `.task` also re-reads the expense so it stops displaying the pre-edit amount. |
 | EDIT-03b | `xBillUITests/RegressionUITests.swift` | `testExpenseEditTwiceFromHomeRegression` edited twice on one screen. The Gate 0 steps given to the owner said "go to Home and edit again", which no test did. | ✅ Fixed | The test now goes back, reopens the row from Home and edits a third time. **RED** on the pre-fix code with the owner's message (`…changed this expense… It is now HomeEdit …, $20.00`); **GREEN 1/1** with the fix (`2026.11.29_10-05-48-regression-ui.xcresult`). |
 | EDIT-03c | `scripts/run-coverage.sh` | Re-running one regression test needed bare `xcodebuild`, which skips the ledger fixture reset and group purge (the EDIT-02 dirty-fixture failure). | ✅ Fixed | `--only <testMethod>` runs one `RegressionUITests` method through the harness. |
 
@@ -2506,4 +2506,16 @@ equals its `created_at` (2026-08-26). Nobody had ever edited it. Its payer is no
 **Verification:** unit **572 passed / 0 failed / 1 skipped** (`2026.11.29_11-09-41-unit.xcresult`;
 +8 tests: 3 in `ExpenseRecorderTests`, 3 in `EditConflictMappingTests`, 2 in `HomeViewModelDeleteTests`).
 Full regression **25/25** (`2026.11.29_11-10-50-regression-ui.xcresult`), all three edit tests passed
-by name. Release build succeeded. Device: pending.
+by name. Release build succeeded.
+
+**✅ Device-confirmed 2026-11-29** on the owner's iPhone (iOS 27.2.1, build from `009bc16`), from the
+pulled `xbill-diagnostics.log` cross-checked against the live DB:
+- Test, Museum tickets and Uber each edited and saved with **no alert**; DB `updated_at` matches each
+  `save.begin`. EDIT-03 holds: reopen-and-edit works.
+- `HomeViewModel.loadAll` ran within 0.1 s of every save, and the Home balance went 14.82 → 17.82 with
+  no lock/unlock. EDIT-04b holds.
+- Chum: `ExpenseDetail.appear … canModify=false`, no edit started, no alert, DB row untouched. EDIT-04 holds.
+- EDIT-04d: no `main.stall` in any session, and every reopen logged `appear`. The quick close-and-reopen
+  was the owner. The watchdog was shown able to fire (`main.stall ms=990` / `ms=910` at simulator
+  launch during the regression run). **The original report is not reproduced; no cause is claimed.**
+- EDIT-04c (Delete from Home) is unit-tested only, not exercised on the device.
