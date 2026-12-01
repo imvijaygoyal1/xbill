@@ -33,6 +33,10 @@ final class HomeViewModel {
     @ObservationIgnored private var inFlightLoad: Task<Void, Never>?
     @ObservationIgnored private var shouldReloadAgain = false
     @ObservationIgnored private var realtimeTask: Task<Void, Never>?
+    /// LIVE-01: the groups the live channel is filtered to. The filters are fixed when the
+    /// channel subscribes, so when the list changes the channel must be rebuilt or a newly joined
+    /// group's expenses and settlements are never heard. `nil` until a subscription exists.
+    @ObservationIgnored private var subscribedGroupIDs: Set<UUID>?
 
     struct RecentEntry: Identifiable, Sendable {
         var id: UUID { expense.id }
@@ -145,6 +149,7 @@ final class HomeViewModel {
                 self.shouldReloadAgain = false
                 await self.performLoadAll()
             } while self.shouldReloadAgain
+            self.resubscribeIfGroupsChanged()
         }
         inFlightLoad = task
         await task.value
@@ -294,6 +299,8 @@ final class HomeViewModel {
             }
             let groupIDs = (self.groups + self.archivedGroups).map(\.id)
             guard let stream = try? await self.groupService.groupChanges(userID: user.id, groupIDs: groupIDs) else { return }
+            guard !Task.isCancelled else { return }
+            self.subscribedGroupIDs = Set(groupIDs)
             AppDiagnostics.log(.sync, "HomeViewModel.realtime.subscribed", [
                 ("groups", groupIDs.count)
             ])
@@ -305,6 +312,20 @@ final class HomeViewModel {
                 await self.loadAll(force: true)
             }
         }
+    }
+
+    /// Rebuilds the live channel when the set of groups no longer matches its filters. Only acts
+    /// once a subscription exists, so the bootstrap load inside `startRealtimeUpdates` cannot
+    /// recurse into it.
+    private func resubscribeIfGroupsChanged() {
+        guard let subscribed = subscribedGroupIDs else { return }
+        let current = Set((groups + archivedGroups).map(\.id))
+        guard current != subscribed else { return }
+        AppDiagnostics.log(.sync, "HomeViewModel.realtime.resubscribe", [
+            ("from", subscribed.count), ("to", current.count)
+        ])
+        subscribedGroupIDs = nil
+        startRealtimeUpdates()
     }
 
     // MARK: - Sample Data

@@ -258,6 +258,50 @@ final class RegressionUITests: XCTestCase {
         app.buttons["Cancel"].firstMatch.tap()
     }
 
+    /// LIVE-01: Home must hear about a change somebody else made, without being touched.
+    ///
+    /// The write comes from `RemoteBackend`, outside the app, standing in for another member's
+    /// phone. A write made through the app proves nothing here: since EDIT-04 the app refreshes
+    /// Home after its own writes, so only realtime can deliver this one. Rename, then delete.
+    func testHomeShowsAnExpenseChangedOutsideTheAppRegression() throws {
+        try signInIfNeeded()
+
+        let groupName = uniqueName(prefix: "Regression")
+        let title = "Live \(uniqueSuffix())"
+        try createGroup(named: groupName)
+        try openGroup(named: groupName)
+        try addExpense(title: title, amount: "10.00")
+        XCTAssertTrue(expenseRowButton(title: title).waitForExistence(timeout: 8), "Expense should be saved.")
+
+        launchMainApp(initialTab: "home")
+        try signInIfNeeded()
+        dismissNotificationPromptIfNeeded(timeout: 5)
+        let homeRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        _ = homeRow.waitForExistence(timeout: 8)
+        for _ in 0..<8 where !(homeRow.exists && homeRow.isHittable) { app.swipeUp() }
+        XCTAssertTrue(homeRow.exists, "Expense should appear in Home → Recent Expenses.")
+
+        let email = try XCTUnwrap(testCredential(named: "XBILL_TEST_EMAIL"))
+        let password = try XCTUnwrap(testCredential(named: "XBILL_TEST_PASSWORD"))
+        let remote = try RemoteBackend.signIn(email: email, password: password) { self.testCredential(named: $0) }
+        let id = try remote.expenseID(titled: title)
+
+        // Give the channel a moment to finish subscribing after the relaunch; an event sent before
+        // the subscription exists is never delivered, and that would not be the defect under test.
+        sleep(3)
+        let renamed = "\(title) remote"
+        try remote.renameExpense(id: id, to: renamed)
+        let renamedRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", renamed)).firstMatch
+        XCTAssertTrue(renamedRow.waitForExistence(timeout: 15),
+                      "Home should show a rename made outside the app, with no user action.")
+
+        try remote.deleteExpense(id: id)
+        let gone = NSPredicate(format: "exists == false")
+        let deleted = XCTNSPredicateExpectation(predicate: gone, object: renamedRow)
+        XCTAssertEqual(XCTWaiter().wait(for: [deleted], timeout: 15), .completed,
+                       "Home should drop an expense deleted outside the app, with no user action.")
+    }
+
     /// Edits the amount of the expense whose detail screen is open, and asserts the save completed
     /// with no alert.
     private func editOpenExpenseAmount(to amount: String, attempt: String) throws {

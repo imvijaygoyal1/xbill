@@ -369,14 +369,18 @@ struct CurrencyListTests {
 @Suite("GroupFlow — Realtime Contract")
 struct GroupRealtimeTests {
 
-    @Test("groupChanges topic is scoped per user — no cross-user bleed")
+    /// Was a test of two string literals it built itself, so it could not fail. Now it calls the
+    /// function the service uses.
+    @Test("groupChanges topic is scoped per user and unique per subscription")
     func groupChangesTopicIsUserScoped() {
-        let userID1 = UUID()
-        let userID2 = UUID()
-        let topic1  = "groups-\(userID1.uuidString)"
-        let topic2  = "groups-\(userID2.uuidString)"
-        #expect(topic1 != topic2)
-        #expect(topic1.hasPrefix("groups-"))
-        #expect(topic2.hasPrefix("groups-"))
+        let user1 = UUID()
+        let user2 = UUID()
+        let a = GroupService.realtimeTopic(for: user1)
+        let b = GroupService.realtimeTopic(for: user1)
+        let c = GroupService.realtimeTopic(for: user2)
+        #expect(a.hasPrefix("groups-\(user1.uuidString)-"))
+        #expect(c.hasPrefix("groups-\(user2.uuidString)-"))
+        // LIVE-01: two subscriptions for one user must not share a topic (see realtimeTopic).
+        #expect(a != b)
     }
 }

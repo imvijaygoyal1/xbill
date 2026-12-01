@@ -343,41 +343,53 @@ final class GroupService {
 
     // MARK: - Realtime
 
-    /// Returns an AsyncStream that yields whenever the current user's group memberships or group metadata change.
-    func groupChanges(userID: UUID, groupIDs: [UUID]) async throws -> AsyncStream<Void> {
-        let topic = "groups-\(userID.uuidString)"
-        // The SDK caches channels by topic; remove any existing subscribed channel
-        // before registering new callbacks to avoid "callbacks after subscribe" error.
-        let stale = supabase.client.channel(topic)
-        await supabase.client.removeChannel(stale)
+    /// The realtime topic for one Home subscription: scoped to the user and unique per call.
+    ///
+    /// LIVE-01: unique because Home now rebuilds its channel when the group set changes, and the
+    /// SDK's `removeChannel` clears its cache **by topic** — and disconnects the socket when that
+    /// leaves no channels. With a shared topic, the old stream's asynchronous cleanup could run
+    /// after the new channel subscribed and remove it.
+    nonisolated static func realtimeTopic(for userID: UUID) -> String {
+        "groups-\(userID.uuidString)-\(UUID().uuidString.prefix(8))"
+    }
 
-        let channel = supabase.client.channel(topic)
-        let membersStream = channel.postgresChange(
-            AnyAction.self,
-            schema: "public",
-            table: "group_members",
-            filter: .eq("user_id", value: userID)
-        )
-        let groupFilter: RealtimePostgresFilter = groupIDs.isEmpty
-            ? .eq("id", value: UUID(uuidString: "00000000-0000-0000-0000-000000000000")!)
-            : .in("id", values: groupIDs)
-        let groupsStream = channel.postgresChange(
-            AnyAction.self,
-            schema: "public",
-            table: "groups",
-            filter: groupFilter
-        )
+    /// Yields whenever anything Home's numbers are built from changes for this user: their
+    /// memberships, the groups' metadata, and (LIVE-01) the expenses, settlements and IOUs inside
+    /// them.
+    ///
+    /// The filters are fixed at subscribe time, so the caller must re-subscribe when the group set
+    /// changes (`HomeViewModel.resubscribeIfGroupsChanged`). Expenses, settlements and IOUs need
+    /// migration 061 (publication + `REPLICA IDENTITY FULL`, without which a filtered DELETE is
+    /// never delivered). IOUs belong to no group, so they are matched on the user's two roles.
+    func groupChanges(userID: UUID, groupIDs: [UUID]) async throws -> AsyncStream<Void> {
+        let channel = supabase.client.channel(Self.realtimeTopic(for: userID))
+        // An empty `in` filter is not a valid filter; the nil UUID matches nothing.
+        let ids = groupIDs.isEmpty ? [UUID(uuidString: "00000000-0000-0000-0000-000000000000")!] : groupIDs
+        let streams: [AsyncStream<AnyAction>] = [
+            channel.postgresChange(AnyAction.self, schema: "public", table: "group_members",
+                                   filter: .eq("user_id", value: userID)),
+            channel.postgresChange(AnyAction.self, schema: "public", table: "groups",
+                                   filter: .in("id", values: ids)),
+            channel.postgresChange(AnyAction.self, schema: "public", table: "expenses",
+                                   filter: .in("group_id", values: ids)),
+            channel.postgresChange(AnyAction.self, schema: "public", table: "settlements",
+                                   filter: .in("group_id", values: ids)),
+            channel.postgresChange(AnyAction.self, schema: "public", table: "ious",
+                                   filter: .eq("lender_id", value: userID)),
+            channel.postgresChange(AnyAction.self, schema: "public", table: "ious",
+                                   filter: .eq("borrower_id", value: userID)),
+        ]
         try await channel.subscribeWithError()
         let client = supabase.client
         return AsyncStream { continuation in
             // M-17: retain task handles so they can be cancelled when the stream terminates.
             // Without retention the tasks are fire-and-forget and keep running even after
             // the consumer (HomeViewModel) cancels the enclosing Task.
-            let t1 = Task { for await _ in membersStream { continuation.yield() } }
-            let t2 = Task { for await _ in groupsStream  { continuation.yield() } }
+            let tasks = streams.map { stream in
+                Task { for await _ in stream { continuation.yield() } }
+            }
             continuation.onTermination = { _ in
-                t1.cancel()
-                t2.cancel()
+                tasks.forEach { $0.cancel() }
                 Task { await client.removeChannel(channel) }
             }
         }

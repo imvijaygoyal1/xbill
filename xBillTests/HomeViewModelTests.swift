@@ -61,8 +61,18 @@ final class FakeHomeGroupService: HomeGroupDataProviding {
 
     func deleteGroup(groupId: UUID) async throws { deletedGroupIDs.append(groupId) }
 
+    /// LIVE-01: every subscription Home asks for, in order, and the live end of each stream.
+    /// Streams finish immediately unless a test opts in, so existing suites are unaffected.
+    var keepRealtimeStreamsOpen = false
+    private(set) var subscribedGroupIDs: [[UUID]] = []
+    private(set) var realtimeContinuations: [AsyncStream<Void>.Continuation] = []
+
     func groupChanges(userID: UUID, groupIDs: [UUID]) async throws -> AsyncStream<Void> {
-        AsyncStream { $0.finish() }
+        subscribedGroupIDs.append(groupIDs)
+        guard keepRealtimeStreamsOpen else { return AsyncStream { $0.finish() } }
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        realtimeContinuations.append(continuation)
+        return stream
     }
 
     // MARK: PERF-02
@@ -653,3 +663,61 @@ struct HomeViewModelDeleteTests {
     }
 }
 
+
+
+// MARK: - LIVE-01 realtime subscription
+
+@Suite("HomeViewModel — realtime follows the group set", .serialized)
+@MainActor
+struct HomeViewModelRealtimeTests {
+
+    /// Polls the main actor until `condition` holds or the deadline passes.
+    private func eventually(_ seconds: Double = 5, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+
+    /// The channel's filters are fixed at subscribe time. Before LIVE-01 Home subscribed once, so a
+    /// group joined afterwards was never listened to: its expenses, and now its settlements, could
+    /// change without Home hearing.
+    @Test("a new group in the list re-subscribes with it included")
+    func newGroupResubscribes() async {
+        let f = HomeFixture()
+        f.groups.keepRealtimeStreamsOpen = true
+        let vm = f.makeViewModel()
+        await vm.loadCurrentUser()
+        vm.startRealtimeUpdates()
+        #expect(await eventually { f.groups.subscribedGroupIDs.count == 1 })
+        #expect(f.groups.subscribedGroupIDs.first.map(Set.init) == [f.group.id])
+
+        let joined = BillGroup(id: UUID(), name: "New", emoji: "🎉", createdBy: f.alice,
+                               isArchived: false, currency: "USD", createdAt: Date())
+        f.groups.groups.append(joined)
+        f.groups.realtimeContinuations.last?.yield()
+
+        #expect(await eventually { f.groups.subscribedGroupIDs.count == 2 })
+        #expect(f.groups.subscribedGroupIDs.last.map(Set.init) == [f.group.id, joined.id])
+    }
+
+    /// An ordinary event (an expense edited) must not tear the channel down and rebuild it.
+    @Test("an event that leaves the group set alone keeps the subscription")
+    func unchangedGroupsKeepSubscription() async {
+        let f = HomeFixture()
+        f.groups.keepRealtimeStreamsOpen = true
+        let vm = f.makeViewModel()
+        await vm.loadCurrentUser()
+        vm.startRealtimeUpdates()
+        #expect(await eventually { f.groups.subscribedGroupIDs.count == 1 })
+        let loadsBefore = f.groups.fetchGroupsCount
+
+        f.groups.realtimeContinuations.last?.yield()
+
+        #expect(await eventually { f.groups.fetchGroupsCount > loadsBefore })
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(f.groups.subscribedGroupIDs.count == 1)
+    }
+}
