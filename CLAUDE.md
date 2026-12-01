@@ -102,7 +102,7 @@ the watcher may not pick it up until `/hooks` is opened once or the session rest
 
 
 
-## Release status — 1.8 (10), 2026-11-29: SUBMITTED, awaiting review (tag `v1.8-b10` → `834935b`)
+## Release status — 1.8 (10): ✅ APPROVED 2026-11-30, first pass (tags `v1.8-b10`, `v1.8-approved` → `834935b`)
 
 Archive `~/Library/Developer/Xcode/Archives/2026-11-29/xBill 1.8 (10) 12-40.xcarchive` from
 `834935b`. Full suite on that commit: 625 passed / 0 failed / 1 skipped (opt-in receipt
@@ -117,7 +117,10 @@ OK, App Group `group.com.vijaygoyal.xbill` on both targets, 1.8 (10), App Store 
 
 Remaining (owner): widget on a real home screen, upload via Organizer (watch for 90717 on the
 transparent `Icon-1024-dark.png`), submit — **done 2026-11-29**, tagged `v1.8-b10`. Age rating: Location Sharing and Dating
-answered No (no CoreLocation/MapKit in the app or widget). On approval, tag `v1.8-approved`.
+answered No (no CoreLocation/MapKit in the app or widget). Approved 2026-11-30 — ninth release, ninth first-pass approval. Recorded on vijaygoyal.org
+(`data/releases.json`) with unit 572/572, 0 skipped, run on `834935b`. `run-coverage.sh unit` now also
+excludes `LineCaptureAnalysis`: like `ReceiptBenchmark` it is an opt-in measurement, and left in it
+counted as a skip, which the site's release tool rightly refuses.
 
 ## Recent Fix Log — 2026-11-29 (later) — EDIT-04: false conflicts on others' expenses; Home never refreshed
 

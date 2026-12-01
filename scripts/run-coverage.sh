@@ -173,6 +173,9 @@ case "${MODE}" in
     # The receipt benchmark is a measurement over the whole image corpus, not a gate.
     # Excluded here explicitly so a routine unit run never pays for a Vision pass.
     XCODEBUILD_ARGS+=(-skip-testing:xBillTests/ReceiptBenchmark)
+    # LineCaptureAnalysis is the same kind of opt-in measurement (SCAN-ML-01 step 3). Left in,
+    # it reports as one skip, and a release count must have none.
+    XCODEBUILD_ARGS+=(-skip-testing:xBillTests/LineCaptureAnalysis)
     ;;
   widget)
     XCODEBUILD_ARGS+=(-only-testing:xBillWidgetTests)
