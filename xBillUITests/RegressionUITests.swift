@@ -302,6 +302,50 @@ final class RegressionUITests: XCTestCase {
                        "Home should drop an expense deleted outside the app, with no user action.")
     }
 
+    /// HANG-01: with a freeze report on the phone, Profile offers it through the share sheet.
+    /// A real hang cannot be produced on demand, so a DEBUG launch flag seeds one sample report.
+    func testShareDiagnosticsAppearsWithAHangReportRegression() throws {
+        try signInIfNeeded()
+        let share = app.buttons["xBill.profile.shareDiagnostics"]
+
+        // No reports: the row must not exist (an inert control invites taps that do nothing).
+        openProfile(seedingHang: "0")
+        for _ in 0..<6 { app.swipeUp() }
+        XCTAssertTrue(app.buttons["xBill.profile.signOutButton"].waitForExistence(timeout: 4),
+                      "Should have scrolled to the bottom of Profile.")
+        XCTAssertFalse(share.exists, "Share diagnostics must be hidden when there are no reports.")
+
+        // One report: the row appears and opens the share sheet.
+        openProfile(seedingHang: "1")
+        for _ in 0..<6 where !(share.exists && share.isHittable) { app.swipeUp() }
+        XCTAssertTrue(share.waitForExistence(timeout: 4), "Share diagnostics should appear when a report exists.")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "profile-share-diagnostics"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertTrue(tapElement(share), "Share diagnostics should be tappable.")
+
+        let sheet = app.otherElements["ActivityListView"]
+        let copy = app.buttons["Copy"]
+        let saveToFiles = app.cells["Save to Files"]
+        let appeared = sheet.waitForExistence(timeout: 8) || copy.exists || saveToFiles.exists
+        XCTAssertTrue(appeared, "Tapping Share diagnostics should open the share sheet.")
+        let close = app.buttons["Close"]
+        if close.exists { close.tap() } else { app.swipeDown() }
+    }
+
+    private func openProfile(seedingHang value: String) {
+        app.terminate()
+        app.launchArguments = []
+        app.launchEnvironment = ["XBILL_INITIAL_TAB": "profile", "XBILL_UITEST_SEED_HANG": value]
+        app.launch()
+        dismissNotificationPromptIfNeeded(timeout: 5)
+        if !app.staticTexts["xBill.pageHeader.title.Profile"].waitForExistence(timeout: 6) {
+            tapTab(identifier: "xBill.tab.profile", label: "Profile")
+        }
+        XCTAssertTrue(app.staticTexts["xBill.pageHeader.title.Profile"].waitForExistence(timeout: 8), "Profile tab should load.")
+    }
+
     /// Edits the amount of the expense whose detail screen is open, and asserts the save completed
     /// with no alert.
     private func editOpenExpenseAmount(to amount: String, attempt: String) throws {

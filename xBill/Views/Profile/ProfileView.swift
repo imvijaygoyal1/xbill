@@ -64,6 +64,9 @@ struct ProfileView: View {
     @State private var showAvatarPicker = false
     @State private var showPrivacy = false
     @State private var showAbout = false
+    /// HANG-01: saved MetricKit hang reports, newest first. The Share row exists only when there
+    /// is something to share — an inert control invites taps that do nothing.
+    @State private var hangReports: [URL] = []
     @State private var showTerms = false
     @State private var showMyQR = false
 
@@ -92,6 +95,7 @@ struct ProfileView: View {
             .toolbar(.hidden, for: .navigationBar)
             .toolbarBackground(AppColors.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+            .onAppear { hangReports = HangReportStore.shared.reportURLs() }
             .task {
                 if loadsOnAppear {
                     await vm.load()
@@ -244,6 +248,31 @@ struct ProfileView: View {
                         Toggle("", isOn: $lockService.isEnabled)
                             .labelsHidden()
                             .tint(AppColors.primary)
+                    }
+                }
+            }
+
+            if !hangReports.isEmpty {
+                profileSection("Support") {
+                    XBillFormSection {
+                        ShareLink(items: hangReports) {
+                            // A settings row, not XBillActionRow: that one draws its own card, and
+                            // this sits inside the section's card like Security and Account do.
+                            XBillSettingsRow(
+                                icon: "waveform.path.ecg",
+                                title: "Share diagnostics",
+                                subtitle: hangReports.count == 1
+                                    ? "1 freeze report saved"
+                                    : "\(hangReports.count) freeze reports saved"
+                            ) {
+                                XBillSettingsChevron()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        // ShareLink is a Button and would take the bordered system style. Plain is
+                        // safe: the row's contentShape keeps the whole width tappable (TAP-01).
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("xBill.profile.shareDiagnostics")
                     }
                 }
             }

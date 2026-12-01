@@ -98,6 +98,16 @@ Use these answers for the app privacy questionnaire.
 
 The widget reads local App Group balance/cache data for display. Sensitive cached app data is encrypted; the widget-facing balance summary is local app functionality, not server collection by the widget target.
 
+### Freeze reports (HANG-01, 1.9) — no label change
+
+`HangReportStore` keeps MetricKit hang reports in the app's own Application Support folder. The app
+never transmits them. A person can choose to send them with Profile → Support → Share diagnostics,
+which opens the system share sheet, and they pick the destination. Apple counts data as "collected" when it is transmitted off the device
+to the developer or partners. Nothing here is transmitted automatically, and an optional,
+user-initiated send of this kind does not change the labels. If the app ever uploads these reports
+itself, declare **Diagnostics → Crash Data / Performance Data** (not linked, App Functionality)
+first. MetricKit uses no required-reason API.
+
 ## Privacy Policy Alignment
 
 `web/privacy/index.html` covers:

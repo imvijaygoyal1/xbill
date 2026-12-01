@@ -162,6 +162,16 @@ struct xBillApp: App {
         // report — is the only place the fault is actually described.
         AppDiagnostics.installUncaughtExceptionLogger()
         AppDiagnostics.startMainThreadWatchdog()
+        // HANG-01: Apple's hang reports, kept on the phone until the person shares them. Works in
+        // Release, which the DEBUG watchdog above does not.
+        HangReportStore.shared.start()
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["XBILL_UITEST_SEED_HANG"] {
+        case "1": HangReportStore.shared.seedSampleReportForUITesting()
+        case "0": HangReportStore.shared.removeAllForUITesting()
+        default: break
+        }
+        #endif
     }
 
     var body: some Scene {
