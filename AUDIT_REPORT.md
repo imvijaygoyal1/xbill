@@ -2560,3 +2560,91 @@ conflict for **1.6 and 1.7** clients too, which show the server's permission mes
 | **Status** | ✅ Built; ships in 1.9. Owner chose this design (MetricKit + an opt-in share row) on 2026-11-30. |
 | **Fix** | `HangReportStore` subscribes to MetricKit and saves each `MXHangDiagnostic`'s JSON verbatim to Application Support/HangReports, keeping the newest 20. Profile → **Support → Share diagnostics** appears only when a report exists and hands the files to the share sheet. No network call, no upload: nothing leaves the device unless the person shares it, so the App Privacy labels do not change. DEBUG launch flag `XBILL_UITEST_SEED_HANG` (`1` seeds a sample, `0` clears) for UI tests only. |
 | **Verification** | `HangReportStoreTests` 6/6: verbatim save, newest-first order, cap, same-timestamp reports both kept, foreign files never listed. Written just before the store, so mutation-tested instead: reversing the sort fails exactly "newest first", disabling the cap fails exactly "kept up to the cap", the other 4 still pass. `testShareDiagnosticsAppearsWithAHangReportRegression`: no row with no reports, row with one, and it opens the share sheet. Screenshot checked: first render was `XBillActionRow` (a card inside the section card) with `ShareLink`'s bordered style centring the subtitle; now an `XBillSettingsRow` with `.buttonStyle(.plain)`, matching Security and Account. Release build clean; full UI regression 27/27. **Not verified:** a real MetricKit delivery. It needs a device and a real or Xcode-simulated payload (Debug → Simulate MetricKit Payloads). |
+
+## LIVE-02 — Home stopped being live after one failed subscribe (2026-12-02)
+
+| Field | Value |
+|---|---|
+| **ID** | LIVE-02 |
+| **File** | `xBill/ViewModels/HomeViewModel.swift`, `xBillTests/HomeViewModelTests.swift` |
+| **Issue** | `startRealtimeUpdates` subscribed under `try?` and returned on failure, and `resubscribeIfGroupsChanged` does nothing while `subscribedGroupIDs` is nil. A phone that launched offline, or whose subscribe was refused, therefore stayed manual for the whole session, with nothing on screen to say so. A channel that closed also ended the loop silently. Found by reading the code; not reported. |
+| **Status** | ✅ Fixed; ships in 1.9. |
+| **Fix** | The loop retries a failed subscribe and a closed channel. The waits are 2, 4, 8, 16, 32 s, then every 60 s (`realtimeRetryDelay` seam). The backoff resets only when an event is delivered, so a channel that keeps closing does not retry every 2 s. After any re-subscribe Home reloads once, because Supabase does not replay events sent while it was disconnected. `stopRealtimeUpdates()` added. |
+| **Verification** | 3 new tests (`failedSubscribeIsRetried`, `closedChannelResubscribesAndReloads`, `retryDelayBacksOff`). **Mutation-tested:** a mutant that gives up after one failure fails exactly the retry tests in both Home and `LiveUpdates`, plus the cancellation test, which depends on retries. Unit 593/593. **Not verified:** whether supabase-swift ever finishes the stream on a real socket drop. It rejoins channels itself, so the "closed" branch may be rare on a device. |
+
+## LIVE-03 — the group screen, Friends and Activity refreshed only on a pull (2026-12-02)
+
+| Field | Value |
+|---|---|
+| **ID** | LIVE-03 |
+| **File** | `xBill/Services/LiveUpdates.swift` (new), `xBill/Views/Groups/GroupDetailView.swift`, `xBill/Views/Friends/FriendsView.swift`, `xBill/Views/Main/ActivityView.swift`, `supabase/migrations/063_friends_activity_realtime.sql` (new), `xBillTests/LiveUpdatesTests.swift` (new), `xBillUITests/RegressionUITests.swift` |
+| **Issue** | After LIVE-01 only Home was live. Someone looking at a group still saw another member's edit only after a pull, and that stale copy is what EDIT-03's false conflict grew from. Friend requests, IOUs and notifications behaved the same way, and `friends` and `notifications` were not in the realtime publication at all. |
+| **Status** | ✅ Fixed; migration 063 ✅ deployed 2026-12-02 with approval. Client ships in 1.9. |
+| **Fix** | `LiveUpdates.run` is one loop shared by the three screens, started from `.task(id:)` so SwiftUI ends it when the screen goes away. It has the same retry and reload behaviour as LIVE-02, and every topic is unique (LIVE-01c). Each `Watch` is a `(table, column, value)` triple, so an unfiltered watch cannot be written. Group screen: `expenses`, `settlements`, `group_members` filtered by `group_id`, and `groups` by `id`. Friends: `friends` by either party, `ious` by lender or borrower. Activity: `notifications` by `recipient_id`. 063 publishes `friends` with REPLICA IDENTITY FULL, because declining and unfriending are hard deletes, and `notifications`, where inserts are the events that matter. |
+| **Verification** | `LiveUpdatesTests` 5/5 (each event reloads; a failure is retried; a closed channel re-subscribes and reloads once; cancellation stops it; each screen's watches are scoped to its group or user). After deploy: the publication lists `comments, expenses, friends, group_members, groups, ious, notifications, settlements`, and `friends` replica identity is `f`. `testGroupScreenShowsAnExpenseChangedOutsideTheAppRegression` edits from outside the app and passes (`2026.12.02_06-55-37-regression-ui.xcresult`). **Mutation-tested:** with the group screen's `LiveUpdates.run` skipped, it fails at the rename step (`2026.12.02_07-17-42-regression-ui.xcresult`). A first mutant (a bare `return` on the line before the call) did nothing: Swift parsed it as `return await …`. The app log showed the screen still subscribing, so that result was discarded. **Not verified:** Friends and Activity have no out-of-app UI test, and none of this has been tried with two real devices. |
+
+## DUP-01 — retrying Save after a lost reply added the expense twice (2026-12-02)
+
+| Field | Value |
+|---|---|
+| **ID** | DUP-01 |
+| **File** | `supabase/migrations/062_add_expense_idempotent.sql` (new), `xBill/Services/ExpenseService.swift`, `xBill/ViewModels/AddExpenseViewModel.swift`, `xBillTests/AddExpensePayloadTests.swift` |
+| **Issue** | `add_expense_with_splits` always generated a new id. When the server committed but the reply was lost (weak signal, app switch), the client showed an error, the person tapped Save again, and a second identical expense was created, counting the money twice for everyone. Found by reading the code; not reproduced on a device. |
+| **Status** | ✅ Fixed; migration 062 ✅ deployed 2026-12-02 with approval. Client ships in 1.9. **1.9 requires 062**: it sends `p_id`, and against an older function PostgREST answers PGRST202. |
+| **Fix** | The add sheet creates `draftID` once and sends it as `p_id` on every attempt. The RPC inserts with that id. On a replay it returns the existing row, but only when `created_by = auth.uid()` and the group matches. Anyone else gets `23505`, so a guessed id returns nothing. A concurrent duplicate is caught as `unique_violation`, then re-read. The stored row always wins, and a replay never overwrites it. The parameter is `DEFAULT NULL`, so 1.0–1.8 clients take the old path unchanged. The old 13-argument function is dropped in the same transaction, so PostgREST never sees two candidates (H-11), and all eight defaults are reproduced. `anon` is revoked by name. |
+| **Verification** | Probe in a self-aborting `DO` block, run twice: on the migration before deploy and again on the live function after. Results: the old 13-key call shape still resolves; the first save uses the draft id; a replay returns the same row, with 1 row and 1 split; another member replaying the id gets `23505`; signed out gets `42501`; anon grants 0. Afterwards there were 42 expenses / 77 splits and 0 `PROBE` rows. After deploy: 1 overload with 14 arguments, 9 defaults, ACL `{postgres, authenticated, service_role}`, `anon_exec = false`, migration list local = remote through 063. Payload tests: 14 keys always present, and `p_id` equals the draft id. |
+
+## INV-10 — a failed invite while creating a group looked sent (2026-12-02)
+
+| Field | Value |
+|---|---|
+| **ID** | INV-10 |
+| **File** | `xBill/Views/Groups/CreateGroupView.swift` |
+| **Issue** | The optional invite email ran under `try?`, so a failure was indistinguishable from success. The person left believing an invite had gone out. |
+| **Status** | ✅ Fixed; ships in 1.9. |
+| **Fix** | The group is still created. An "Invite not sent" alert names the group and the address, and appears **before** the sheet closes (a message raised after dismissal has nowhere to show). OK then completes the normal `onCreated` and dismiss. The failure is logged. |
+| **Verification** | Build only. **Not exercised:** forcing the email function to fail needs a network fault; no automated test. |
+
+## INV-11 — a failed "already on xBill" lookup read as "nobody is" (2026-12-02)
+
+| Field | Value |
+|---|---|
+| **ID** | INV-11 |
+| **File** | `xBill/Views/Groups/InviteMembersView.swift` |
+| **Issue** | `lookupProfilesByEmail` ran under `try?` with `?? []`, so a failure marked every address "not on xBill". That is a wrong answer, not a missing one. |
+| **Status** | ✅ Fixed; ships in 1.9. |
+| **Fix** | On failure the Pending Invites section shows "Couldn't check who's already on xBill. Invites will still be sent by email." (`xBill.inviteMembers.lookupFailed`). The note clears on the next successful lookup. |
+| **Verification** | Build only; no automated test. |
+
+## INV-12 — the invite screen minted a new link on every visit (2026-12-02)
+
+| Field | Value |
+|---|---|
+| **ID** | INV-12 |
+| **File** | `xBill/Services/GroupService.swift`, `xBill/Views/Groups/GroupInviteView.swift`, `xBillTests/InviteReuseTests.swift` (new) |
+| **Issue** | Noted on 2026-08-22 and never fixed. Links are multi-use and last 7 days (INV-02), yet every visit to the invite screen and every email batch inserted a new `group_invites` row. One group held four live links. |
+| **Status** | ✅ Fixed; ships in 1.9. |
+| **Fix** | `reusableOrNewInvite` reads the group's invites, which members can read under RLS, and reuses the one with the most time left if it has at least 24 h. Otherwise it creates one. A failed lookup falls through to creating one, because a spare row is harmless and a missing invite blocks the inviter. |
+| **Verification** | `InviteReuseTests` 3/3 (none, longest-lived chosen, under a day and expired skipped, with both edges of 24 h). |
+
+## DYN-01 — four text labels ignored Dynamic Type (2026-12-02)
+
+| Field | Value |
+|---|---|
+| **ID** | DYN-01 |
+| **File** | `xBill/Views/Auth/ForgotPasswordView.swift`, `xBill/Views/Legal/TermsOfServiceView.swift` |
+| **Issue** | "Check your inbox" (17 pt), the Terms section titles (15 pt), and two 13 pt icons inline with caption text used fixed sizes, so they did not grow with the reader's text size while the text beside them did. The survey's "about 16" was an overcount: the remaining fixed sizes are decorative hero icons in fixed frames, plus the wordmark. |
+| **Status** | ✅ Fixed; ships in 1.9. |
+| **Fix** | Mapped to the design-system tokens (`xbillButtonLarge`, `xbillCaption`, a rounded semibold `.subheadline`). |
+| **Verification** | Build only. **Not checked:** how these screens look at accessibility text sizes. |
+
+## LIVE-04 — an expense deleted elsewhere stayed on the group screen if it was the group's last (2026-12-02)
+
+| Field | Value |
+|---|---|
+| **ID** | LIVE-04 |
+| **File** | `xBill/ViewModels/GroupViewModel.swift`, `xBillTests/GroupViewModelStateTests.swift` |
+| **Issue** | Found when LIVE-03's UI test deleted an expense from outside the app: the rename arrived live, the delete never left the screen. `applyFetchedExpenses` refused **every** empty reload of a group known to have expenses, keeping the old rows and raising the stale flag. It also restored them from the cache on the next launch. The guard dates from `ed2478b` (2026-07-26, the Venmo-return hang), where it protected against a reload from a session that was not ready yet. The cost: when another member deleted a group's last expense, every other phone kept showing it indefinitely, even after pull-to-refresh or a relaunch. Pre-existing; not caused by LIVE-03, which only made it visible. |
+| **Status** | ✅ Fixed; ships in 1.9. |
+| **Fix** | An empty expense list is believed when the **same** load's member list includes the caller as an active member (`readCanSeeGroup`). That proves RLS let this session see the group. A session that is not ready cannot see `group_members` either, so the July case still reaches the guard unchanged. Locally created rows not yet fetched are kept. |
+| **Verification** | 2 new tests: confirmed empty clears with no stale flag; inactive, absent or unknown membership never confirms. The existing `emptyReloadKeepsFlag` still passes. **Mutation-tested:** disabling the new branch fails exactly `confirmedEmptyReloadClears`, and the other 3 in the suite pass. Unit 595/595 (`2026.12.02_06-49-56-unit.xcresult`). `testGroupScreenShowsAnExpenseChangedOutsideTheAppRegression` failed on its delete step before the fix (`2026.12.02_06-04-04-regression-ui.xcresult`) and passes after (`2026.12.02_06-55-37-regression-ui.xcresult`). |

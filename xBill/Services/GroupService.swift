@@ -231,7 +231,7 @@ final class GroupService {
         inviterName: String,
         createdBy: UUID
     ) async throws {
-        let invite = try await createInvite(groupID: groupID, createdBy: createdBy)
+        let invite = try await reusableOrNewInvite(groupID: groupID, createdBy: createdBy)
         struct InvitePayload: Encodable {
             let groupName: String
             let groupEmoji: String
@@ -262,6 +262,32 @@ final class GroupService {
     }
 
     // MARK: - Invite Links
+
+    /// INV-12: an invite link lives 7 days and is multi-use (INV-02), so opening the invite screen
+    /// or emailing someone should hand out the link already live instead of minting another. Before
+    /// this every visit to the invite screen created a new row, and one group held four live links.
+    ///
+    /// Reuses a link only while it has at least a day left, so nobody is handed a link that dies
+    /// before they get round to tapping it. Any lookup failure falls through to creating one: a
+    /// spare row costs nothing, a missing invite blocks the person inviting.
+    func reusableOrNewInvite(groupID: UUID, createdBy: UUID) async throws -> GroupInvite {
+        let live: [GroupInvite] = (try? await supabase.table("group_invites")
+            .select()
+            .eq("group_id", value: groupID)
+            .order("expires_at", ascending: false)
+            .limit(5)
+            .execute()
+            .value) ?? []
+        if let reusable = Self.reusableInvite(from: live, now: Date()) { return reusable }
+        return try await createInvite(groupID: groupID, createdBy: createdBy)
+    }
+
+    /// The invite with the most time left, if it has at least a day. Pure, so both edges are tested.
+    nonisolated static func reusableInvite(from invites: [GroupInvite], now: Date) -> GroupInvite? {
+        invites
+            .filter { $0.expiresAt > now.addingTimeInterval(24 * 60 * 60) }
+            .max { $0.expiresAt < $1.expiresAt }
+    }
 
     func createInvite(groupID: UUID, createdBy: UUID) async throws -> GroupInvite {
         struct Payload: Encodable {

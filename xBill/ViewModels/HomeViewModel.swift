@@ -73,6 +73,15 @@ final class HomeViewModel {
     /// the test's control.
     private let indexGroupsForSearch: @MainActor ([BillGroup]) -> Void
     private let reloadWidgets: @MainActor () -> Void
+    /// LIVE-02: how long to wait before re-subscribing after attempt `n` (1-based) failed or the
+    /// channel closed. Seamed so tests do not sleep for real.
+    private let realtimeRetryDelay: @Sendable (Int) -> Duration
+
+    /// 2, 4, 8, 16, 32, then every 60 s. A phone that launched offline reconnects within seconds of
+    /// the network returning, without hammering the server while it is down.
+    nonisolated static func defaultRealtimeRetryDelay(attempt: Int) -> Duration {
+        .seconds(min(60, 1 << min(max(attempt, 1), 6)))
+    }
 
     init(
         groupService: any HomeGroupDataProviding = GroupService.shared,
@@ -80,7 +89,8 @@ final class HomeViewModel {
         currentUserProvider: @escaping @MainActor () async throws -> User = { try await AuthService.shared.currentUser() },
         isConnectedProvider: @escaping @MainActor () -> Bool = { NetworkMonitor.shared.isConnected },
         indexGroupsForSearch: @escaping @MainActor ([BillGroup]) -> Void = { SpotlightService.indexGroups($0) },
-        reloadWidgets: @escaping @MainActor () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+        reloadWidgets: @escaping @MainActor () -> Void = { WidgetCenter.shared.reloadAllTimelines() },
+        realtimeRetryDelay: @escaping @Sendable (Int) -> Duration = { HomeViewModel.defaultRealtimeRetryDelay(attempt: $0) }
     ) {
         self.groupService = groupService
         self.expenseService = expenseService
@@ -88,6 +98,7 @@ final class HomeViewModel {
         self.isConnectedProvider = isConnectedProvider
         self.indexGroupsForSearch = indexGroupsForSearch
         self.reloadWidgets = reloadWidgets
+        self.realtimeRetryDelay = realtimeRetryDelay
     }
 
     // MARK: - Computed
@@ -286,6 +297,14 @@ final class HomeViewModel {
 
     // MARK: - Realtime
 
+    /// LIVE-02: keeps Home subscribed for as long as the task lives. Before this, a failed
+    /// subscribe (the app opened offline, or the socket was refused) was swallowed by `try?` and
+    /// never retried, and a channel that closed ended the loop silently. Either way Home stopped
+    /// being live for the rest of the session with nothing on screen to say so.
+    ///
+    /// Now: a failure or a closed channel waits (`realtimeRetryDelay`) and subscribes again. After
+    /// any re-subscribe Home reloads once, because events sent while it was disconnected are not
+    /// replayed by Supabase. Cancellation (sign-out, a group-set change) is the only way out.
     func startRealtimeUpdates() {
         realtimeTask?.cancel()
         realtimeTask = Task { @MainActor [weak self] in
@@ -297,21 +316,55 @@ final class HomeViewModel {
             if self.groups.isEmpty && self.archivedGroups.isEmpty {
                 await self.loadAll()
             }
-            let groupIDs = (self.groups + self.archivedGroups).map(\.id)
-            guard let stream = try? await self.groupService.groupChanges(userID: user.id, groupIDs: groupIDs) else { return }
-            guard !Task.isCancelled else { return }
-            self.subscribedGroupIDs = Set(groupIDs)
-            AppDiagnostics.log(.sync, "HomeViewModel.realtime.subscribed", [
-                ("groups", groupIDs.count)
-            ])
-            for await _ in stream {
+            var failures = 0
+            var hasSubscribedBefore = false
+            while !Task.isCancelled {
+                let groupIDs = (self.groups + self.archivedGroups).map(\.id)
+                let stream: AsyncStream<Void>
+                do {
+                    stream = try await self.groupService.groupChanges(userID: user.id, groupIDs: groupIDs)
+                } catch {
+                    failures += 1
+                    AppDiagnostics.log(.sync, "HomeViewModel.realtime.subscribeFailed", [
+                        ("attempt", failures), ("error", AppDiagnostics.describe(error))
+                    ])
+                    try? await Task.sleep(for: self.realtimeRetryDelay(failures))
+                    continue
+                }
                 guard !Task.isCancelled else { return }
-                AppDiagnostics.log(.sync, "HomeViewModel.realtime.event", [])
-                // `force`: the event says a row changed *now*. A load already in flight may have
-                // fetched before that commit, so joining it alone could return without the change.
-                await self.loadAll(force: true)
+                self.subscribedGroupIDs = Set(groupIDs)
+                AppDiagnostics.log(.sync, "HomeViewModel.realtime.subscribed", [
+                    ("groups", groupIDs.count), ("resubscribe", hasSubscribedBefore)
+                ])
+                if hasSubscribedBefore {
+                    // Anything that changed while the channel was down was never delivered.
+                    await self.loadAll(force: true)
+                }
+                hasSubscribedBefore = true
+                for await _ in stream {
+                    guard !Task.isCancelled else { return }
+                    // Reset only on a delivered event: a channel that subscribes and closes at
+                    // once must keep backing off, not retry every 2 s forever.
+                    failures = 0
+                    AppDiagnostics.log(.sync, "HomeViewModel.realtime.event", [])
+                    // `force`: the event says a row changed *now*. A load already in flight may have
+                    // fetched before that commit, so joining it alone could return without the change.
+                    await self.loadAll(force: true)
+                }
+                guard !Task.isCancelled else { return }
+                // The channel closed underneath us. Wait once, then subscribe again.
+                failures += 1
+                AppDiagnostics.log(.sync, "HomeViewModel.realtime.closed", [("attempt", failures)])
+                try? await Task.sleep(for: self.realtimeRetryDelay(failures))
             }
         }
+    }
+
+    /// Ends the live subscription. Tests call this so a retrying task does not outlive them.
+    func stopRealtimeUpdates() {
+        realtimeTask?.cancel()
+        realtimeTask = nil
+        subscribedGroupIDs = nil
     }
 
     /// Rebuilds the live channel when the set of groups no longer matches its filters. Only acts

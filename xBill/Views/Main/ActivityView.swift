@@ -33,6 +33,16 @@ struct ActivityView: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .task { await vm.load() }
             .refreshable { await vm.load() }
+            // LIVE-03: a notification written by another member's action appears without a pull.
+            .task(id: AuthService.shared.currentUserID) {
+                guard let userID = AuthService.shared.currentUserID else { return }
+                await LiveUpdates.run(label: "activity") {
+                    try await LiveUpdates.changes(topicPrefix: "activity-\(userID.uuidString)",
+                                                  watching: LiveUpdates.activity(userID: userID))
+                } onChange: {
+                    await vm.load()
+                }
+            }
             // .onAppear is intentionally omitted: .task already loads and sets unreadCount.
             // A separate .onAppear { refreshUnreadCount() } would trigger a second load
             // on first appear and a stale count refresh on every subsequent tab switch.

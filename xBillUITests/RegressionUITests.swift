@@ -302,6 +302,37 @@ final class RegressionUITests: XCTestCase {
                        "Home should drop an expense deleted outside the app, with no user action.")
     }
 
+    /// LIVE-03: the group screen hears an expense another member renamed or deleted. Before, it
+    /// refreshed only when opened or pulled. The write comes from `RemoteBackend`, outside the app,
+    /// because the app refreshes after its own writes and would pass either way.
+    func testGroupScreenShowsAnExpenseChangedOutsideTheAppRegression() throws {
+        try signInIfNeeded()
+
+        let groupName = uniqueName(prefix: "Regression")
+        let title = "GLive \(uniqueSuffix())"
+        try createGroup(named: groupName)
+        try openGroup(named: groupName)
+        try addExpense(title: title, amount: "10.00")
+        XCTAssertTrue(expenseRowButton(title: title).waitForExistence(timeout: 8), "Expense should be saved.")
+
+        let email = try XCTUnwrap(testCredential(named: "XBILL_TEST_EMAIL"))
+        let password = try XCTUnwrap(testCredential(named: "XBILL_TEST_PASSWORD"))
+        let remote = try RemoteBackend.signIn(email: email, password: password) { self.testCredential(named: $0) }
+        let id = try remote.expenseID(titled: title)
+
+        sleep(3) // let the screen's channel finish subscribing; an earlier event is never delivered
+        let renamed = "\(title) remote"
+        try remote.renameExpense(id: id, to: renamed)
+        XCTAssertTrue(expenseRowButton(title: renamed).waitForExistence(timeout: 15),
+                      "The group screen should show a rename made outside the app, with no user action.")
+
+        try remote.deleteExpense(id: id)
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                             object: expenseRowButton(title: renamed))
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 15), .completed,
+                       "The group screen should drop an expense deleted outside the app.")
+    }
+
     /// HANG-01: with a freeze report on the phone, Profile offers it through the share sheet.
     /// A real hang cannot be produced on demand, so a DEBUG launch flag seeds one sample report.
     func testShareDiagnosticsAppearsWithAHangReportRegression() throws {

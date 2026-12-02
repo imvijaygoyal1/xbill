@@ -86,7 +86,7 @@ struct ForgotPasswordView: View {
                 if let error = errorMessage {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 13))
+                            .font(.xbillCaption)
                         Text(error)
                             .font(.xbillCaption)
                     }
@@ -124,7 +124,7 @@ struct ForgotPasswordView: View {
                     .foregroundStyle(Color.moneyPositive)
 
                 Text("Check your inbox")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.xbillButtonLarge)
                     .foregroundStyle(Color.textPrimary)
 
                 VStack(spacing: 6) {
@@ -223,7 +223,7 @@ private struct HintRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 13))
+                .font(.xbillCaption)
                 .foregroundStyle(Color.brandAccent)
                 .frame(width: 16)
             Text(text)

@@ -155,6 +155,18 @@ struct GroupDetailView: View {
                 await vm.createDueRecurringInstances()
                 AppDiagnostics.log(.lifecycle, "GroupDetailView.task.end", [("group", vm.group.name)])
             }
+            // LIVE-03: another member's expense, payment or membership change reaches this screen
+            // without a pull to refresh. Separate from the load task so a slow load never delays
+            // the subscription, and keyed on the group so SwiftUI ends it when the screen goes.
+            .task(id: vm.group.id) {
+                let groupID = vm.group.id
+                await LiveUpdates.run(label: "group") {
+                    try await LiveUpdates.changes(topicPrefix: "group-\(groupID.uuidString)",
+                                                  watching: LiveUpdates.groupDetail(groupID: groupID))
+                } onChange: {
+                    await vm.refresh(showError: false)
+                }
+            }
             .onChange(of: scenePhase) { oldPhase, phase in
                 let fields: [(String, Any)] = [
                     ("group", vm.group.name),

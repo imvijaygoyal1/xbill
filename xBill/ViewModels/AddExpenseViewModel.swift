@@ -51,6 +51,10 @@ final class AddExpenseViewModel {
     private let currentUserID: UUID
     private let expenseService = ExpenseService.shared
 
+    /// DUP-01: one id for this draft, sent on every save attempt. If a save reaches the server but
+    /// the reply is lost, tapping Save again returns the saved expense instead of adding a second.
+    let draftID = UUID()
+
     // MARK: - Init
 
     init(group: BillGroup, members: [User], currentUserID: UUID) {
@@ -223,7 +227,8 @@ final class AddExpenseViewModel {
                 originalAmount:      isForeignCurrency ? amount : nil,
                 originalCurrency:    isForeignCurrency ? expenseCurrency : nil,
                 recurrence:          recurrence,
-                nextOccurrenceDate:  nextOccurrence
+                nextOccurrenceDate:  nextOccurrence,
+                clientID:            draftID
             )
             savedExpense = expense
             isSaved = true

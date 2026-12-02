@@ -105,7 +105,7 @@ private struct TOSSection: View {
                         .foregroundStyle(Color.brandPrimary)
                 }
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
                     .foregroundStyle(Color.brandPrimary)
             }
             Text(content)

@@ -117,6 +117,17 @@ struct FriendsView: View {
                 }
                 .refreshable { await loadAll() }
                 .task { await loadAll() }
+                // LIVE-03: a friend request, an acceptance or an IOU from someone else appears
+                // without a pull to refresh.
+                .task(id: currentUserID) {
+                    guard let userID = currentUserID else { return }
+                    await LiveUpdates.run(label: "friends") {
+                        try await LiveUpdates.changes(topicPrefix: "friends-\(userID.uuidString)",
+                                                      watching: LiveUpdates.friends(userID: userID))
+                    } onChange: {
+                        await loadAll()
+                    }
+                }
                 .errorAlert(error: $error)
 
                 if !displayFriendIDs.isEmpty {

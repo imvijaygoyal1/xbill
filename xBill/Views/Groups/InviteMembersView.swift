@@ -18,6 +18,9 @@ struct InviteMembersView: View {
     @State private var xBillUsers: [String: User] = [:]   // email → User (already on xBill)
     @State private var isLoading: Bool = false
     @State private var isLookingUp: Bool = false
+    /// INV-11: the "who is already on xBill" check failed. Without this every address silently
+    /// read as "not on xBill", which is a wrong answer rather than no answer.
+    @State private var lookupFailed: Bool = false
     @State private var showContactPicker: Bool = false
     @State private var error: AppError?
 
@@ -61,7 +64,7 @@ struct InviteMembersView: View {
                 }
 
                 if !pendingInvites.isEmpty {
-                    Section("Pending Invites") {
+                    Section {
                         ForEach(pendingInvites, id: \.self) { email in
                             HStack {
                                 Label(email, systemImage: "envelope")
@@ -79,6 +82,15 @@ struct InviteMembersView: View {
                         }
                         .onDelete { indexSet in
                             pendingInvites.remove(atOffsets: indexSet)
+                        }
+                    } header: {
+                        Text("Pending Invites")
+                    } footer: {
+                        if lookupFailed {
+                            Label("Couldn't check who's already on xBill. Invites will still be sent by email.",
+                                  systemImage: "exclamationmark.triangle")
+                                .font(.xbillCaption)
+                                .accessibilityIdentifier("xBill.inviteMembers.lookupFailed")
                         }
                     }
                 }
@@ -130,7 +142,15 @@ struct InviteMembersView: View {
     private func lookupXBillUsers(_ emails: [String]) async {
         isLookingUp = true
         defer { isLookingUp = false }
-        let found = (try? await GroupService.shared.lookupProfilesByEmail(emails)) ?? []
+        let found: [User]
+        do {
+            found = try await GroupService.shared.lookupProfilesByEmail(emails)
+            lookupFailed = false
+        } catch {
+            AppDiagnostics.log(.sync, "InviteMembersView.lookup.failed", [("error", AppDiagnostics.describe(error))])
+            lookupFailed = true
+            return
+        }
         for user in found {
             xBillUsers[user.email] = user
         }

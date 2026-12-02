@@ -18,6 +18,9 @@ struct CreateGroupView: View {
     @State private var inviteEmail: String = ""
     @State private var isLoading: Bool = false
     @State private var error: AppError?
+    /// INV-10: set when the group was created but its invite email failed. Shown before the sheet
+    /// closes, because a message raised after dismissal has nowhere to appear.
+    @State private var unsentInvite: (group: BillGroup, email: String)?
 
     @Environment(\.dismiss) private var dismiss
 
@@ -107,6 +110,12 @@ struct CreateGroupView: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .errorAlert(error: $error)
+        .alert("Invite not sent",
+               isPresented: Binding(get: { unsentInvite != nil }, set: { if !$0 { finishAfterUnsentInvite() } })) {
+            Button("OK") { finishAfterUnsentInvite() }
+        } message: {
+            Text("\(unsentInvite?.group.name ?? "The group") was created, but the invite to \(unsentInvite?.email ?? "that address") wasn't sent. You can invite them from the group's Invite screen.")
+        }
     }
 
     private func formSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -138,20 +147,41 @@ struct CreateGroupView: View {
             )
             let trimmedEmail = inviteEmail.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedEmail.isEmpty {
-                try? await GroupService.shared.inviteMembers(
-                    emails: [trimmedEmail],
-                    groupID: group.id,
-                    groupName: group.name,
-                    groupEmoji: group.emoji,
-                    inviterName: inviterName,
-                    createdBy: userID
-                )
+                do {
+                    try await GroupService.shared.inviteMembers(
+                        emails: [trimmedEmail],
+                        groupID: group.id,
+                        groupName: group.name,
+                        groupEmoji: group.emoji,
+                        inviterName: inviterName,
+                        createdBy: userID
+                    )
+                } catch {
+                    // INV-10: this was `try?`, so a failed invite was indistinguishable from a sent
+                    // one. The group exists either way; say plainly that the email did not go.
+                    AppDiagnostics.log(.sync, "CreateGroupView.invite.failed", [
+                        ("error", AppDiagnostics.describe(error))
+                    ])
+                    unsentInvite = (group, trimmedEmail)
+                    return
+                }
             }
             await onCreated(group)
             dismiss()
         } catch {
             guard !AppError.isSilent(error) else { return }
             self.error = AppError.from(error)
+        }
+    }
+}
+
+extension CreateGroupView {
+    fileprivate func finishAfterUnsentInvite() {
+        guard let pending = unsentInvite else { return }
+        unsentInvite = nil
+        Task {
+            await onCreated(pending.group)
+            dismiss()
         }
     }
 }

@@ -192,6 +192,46 @@ struct BalanceLoadFailedFlagTests {
         #expect(!vm.expenses.isEmpty)   // previous expenses are kept
     }
 
+    /// LIVE-04. Another member deleted the group's last expense. The same load lists the caller
+    /// as an active member, so the server could see the group and the empty list is the truth.
+    /// Before, the guard above kept the deleted row forever, and the cache brought it back on relaunch.
+    @Test("An empty reload is believed when the same load lists me as an active member")
+    func confirmedEmptyReloadClears() async {
+        let group = makeGroup()
+        let expenseService = FakeExpenseService()
+        let groupService = FakeGroupService()
+        groupService.members = [User(id: stateTestUserID, email: "me@example.com", displayName: "Me",
+                                     avatarURL: nil, createdAt: Date())]
+        let vm = GroupViewModel(group: group, groupService: groupService, expenseService: expenseService,
+                                settlementService: FakeSettlementService(),
+                                currentUserIDProvider: { stateTestUserID },
+                                isConnectedProvider: { true },
+                                fetchTimeout: testFetchTimeout)
+        vm.expenses = [makeExpense(payerID: UUID(), groupID: group.id)]
+        vm.hasKnownNonEmptyExpenses = true
+        expenseService.expenses = []
+
+        await vm.load(showError: false)
+
+        #expect(vm.expenses.isEmpty)
+        #expect(!vm.balanceLoadFailed)
+    }
+
+    /// The guard must still hold when the member list cannot vouch for the read: a removed member
+    /// (inactive) or someone else's row proves nothing about this session.
+    @Test("an inactive or absent membership does not confirm an empty reload")
+    func unconfirmedMembershipKeepsGuard() {
+        let me = UUID()
+        let mine = User(id: me, email: "m@x", displayName: "M", avatarURL: nil, createdAt: Date())
+        let gone = User(id: me, email: "m@x", displayName: "M", avatarURL: nil, isActive: false, createdAt: Date())
+        let other = User(id: UUID(), email: "o@x", displayName: "O", avatarURL: nil, createdAt: Date())
+        #expect(GroupViewModel.readCanSeeGroup([mine, other], currentUserID: me))
+        #expect(!GroupViewModel.readCanSeeGroup([gone, other], currentUserID: me))
+        #expect(!GroupViewModel.readCanSeeGroup([other], currentUserID: me))
+        #expect(!GroupViewModel.readCanSeeGroup([], currentUserID: me))
+        #expect(!GroupViewModel.readCanSeeGroup([mine], currentUserID: nil))
+    }
+
     @Test("A healthy reload clears the stale flag")
     func healthyReloadClearsFlag() async {
         let group = makeGroup()

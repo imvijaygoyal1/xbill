@@ -48,8 +48,9 @@ supabase migration list --linked
 Expected:
 
 - Local and remote migration numbers match.
-- Current expected latest migration: **`061`** (`balance_tables_realtime`, deployed
-  2026-11-30 for v1.9). Verify local = remote through 061 immediately before release; do not rely on this document as proof
+- Current expected latest migration: **`063`** (`friends_activity_realtime`, deployed
+  2026-12-02 for v1.9; `062_add_expense_idempotent` the same day). **1.9 clients send `p_id` and
+  need 062 live, or adding an expense fails with PGRST202.** Verify local = remote through 063 immediately before release; do not rely on this document as proof
   of live state.
 
 > This line has been stale before — it read `041` from 2026-08-01 until 2026-09-03 while thirteen

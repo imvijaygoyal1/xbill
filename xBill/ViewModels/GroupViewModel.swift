@@ -260,7 +260,8 @@ final class GroupViewModel {
                     }
                 members  = fetchedMembers
                 applyFetchedSettlements(fetchedSettlements, fetchGeneration: settlementsGeneration)
-                applyFetchedExpenses(fetchedExpenses)
+                applyFetchedExpenses(fetchedExpenses,
+                                     emptyIsConfirmed: Self.readCanSeeGroup(fetchedMembers, currentUserID: currentUserIDProvider()))
                 hasKnownNonEmptyExpenses = hasKnownNonEmptyExpenses || !expenses.isEmpty
                 CacheService.shared.saveMembers(fetchedMembers, groupID: group.id)
                 CacheService.shared.saveExpenses(expenses, groupID: group.id)
@@ -337,7 +338,26 @@ final class GroupViewModel {
         }
     }
 
-    private func applyFetchedExpenses(_ fetchedExpenses: [Expense]) {
+    /// LIVE-04: whether this load's own member list proves the server could see the group. If the
+    /// caller is listed as an active member, RLS let this session read the group, so an empty
+    /// expense list from the same load is real (someone deleted the last expense) and not the
+    /// unready-session read the empty-reload guard below exists for. A session that is not ready
+    /// cannot see `group_members` either, so it still lands on the guard.
+    nonisolated static func readCanSeeGroup(_ members: [User], currentUserID: UUID?) -> Bool {
+        guard let currentUserID else { return false }
+        return members.contains { $0.id == currentUserID && $0.isActive }
+    }
+
+    private func applyFetchedExpenses(_ fetchedExpenses: [Expense], emptyIsConfirmed: Bool = false) {
+        // LIVE-04: before this, the guard below refused EVERY empty reload of a group that had
+        // expenses. When another member deleted a group's last expense, that row stayed on this
+        // screen, and on relaunch it came back from the cache, indefinitely. Found when the
+        // LIVE-03 UI test deleted an expense from outside the app and the row never left.
+        if fetchedExpenses.isEmpty, emptyIsConfirmed {
+            expenses = Array(locallyCreatedExpenses.values)
+            hasKnownNonEmptyExpenses = !expenses.isEmpty
+            return
+        }
         if fetchedExpenses.isEmpty {
             let cachedExpenses = CacheService.shared.loadExpenses(groupID: group.id)
             if !expenses.isEmpty {

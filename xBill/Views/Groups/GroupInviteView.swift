@@ -140,7 +140,7 @@ struct GroupInviteView: View {
         error = nil
         defer { isLoading = false }
         do {
-            invite = try await GroupService.shared.createInvite(groupID: group.id, createdBy: currentUserID)
+            invite = try await GroupService.shared.reusableOrNewInvite(groupID: group.id, createdBy: currentUserID)
         } catch {
             self.error = AppError.from(error)
         }

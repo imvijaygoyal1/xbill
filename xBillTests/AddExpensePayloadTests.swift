@@ -23,11 +23,12 @@ import Foundation
 @Suite("Add-expense RPC payload")
 struct AddExpensePayloadTests {
 
-    /// Every parameter of the 13-argument RPC. The key set must be exactly this, always.
+    /// Every parameter of the 14-argument RPC (migration 062 added `p_id`). The key set must be
+    /// exactly this, always.
     private static let required = [
         "p_group_id", "p_paid_by", "p_amount", "p_title", "p_category", "p_currency",
         "p_notes", "p_receipt_url", "p_splits", "p_original_amount", "p_original_currency",
-        "p_recurrence", "p_next_occurrence_date"
+        "p_recurrence", "p_next_occurrence_date", "p_id"
     ]
 
     private func json(notes: String? = nil,
@@ -44,7 +45,7 @@ struct AddExpensePayloadTests {
             recurrence: "none", nextOccurrenceDate: nextOccurrence)
     }
 
-    @Test("All 13 keys are present when every optional is nil")
+    @Test("All 14 keys are present when every optional is nil")
     func allKeysPresentWhenOptionalsAreNil() throws {
         let j = try json()
         #expect(Set(j.keys) == Set(Self.required),
@@ -99,5 +100,31 @@ struct AddExpensePayloadTests {
         let j = try json(notes: "note")
         #expect(j.keys.contains("p_receipt_url"))
         #expect(j["p_receipt_url"] is NSNull)
+    }
+
+    /// DUP-01: the draft id is what makes a retried save return the first save's expense. It must
+    /// reach the wire unchanged, as a lowercase UUID string PostgREST can cast to `uuid`.
+    @Test("The draft id is sent as p_id, unchanged")
+    func draftIDIsSentAsPID() throws {
+        let draft = UUID()
+        let j = try ExpenseService.addParamsJSON(
+            groupID: UUID(), payerID: UUID(), amount: Decimal(string: "5.00")!,
+            title: "Taxi", category: "transport", currency: "USD", notes: nil,
+            splits: [RPCSplitParam(userID: UUID(), amount: Decimal(string: "5.00")!)],
+            originalAmount: nil, originalCurrency: nil, recurrence: "none",
+            nextOccurrenceDate: nil, clientID: draft)
+        #expect((j["p_id"] as? String)?.lowercased() == draft.uuidString.lowercased())
+    }
+
+    /// A sheet keeps one draft id for its whole life, so every Save tap names the same expense.
+    @Test("An add-expense draft keeps one id across save attempts")
+    @MainActor
+    func draftIDIsStable() {
+        let me = UUID()
+        let group = BillGroup(id: UUID(), name: "G", emoji: "💸", createdBy: me,
+                              isArchived: false, currency: "USD", createdAt: Date())
+        let vm = AddExpenseViewModel(group: group, members: [], currentUserID: me)
+        #expect(vm.draftID == vm.draftID)
+        #expect(AddExpenseViewModel(group: group, members: [], currentUserID: me).draftID != vm.draftID)
     }
 }

@@ -75,6 +75,31 @@ final class ExpenseService {
         recurrence:           Expense.Recurrence  = .none,
         nextOccurrenceDate:   Date?               = nil
     ) async throws -> Expense {
+        try await createExpense(
+            groupID: groupID, title: title, amount: amount, currency: currency, payerID: payerID,
+            category: category, notes: notes, splits: splits, originalAmount: originalAmount,
+            originalCurrency: originalCurrency, recurrence: recurrence,
+            nextOccurrenceDate: nextOccurrenceDate, clientID: UUID())
+    }
+
+    /// DUP-01: `clientID` becomes the expense's id. Pass the **same** value on every attempt to
+    /// save one draft (the add sheet holds it), so a retry after a lost response returns the
+    /// expense the first attempt saved instead of inserting a second one (migration 062).
+    func createExpense(
+        groupID:              UUID,
+        title:                String,
+        amount:               Decimal,
+        currency:             String,
+        payerID:              UUID,
+        category:             Expense.Category,
+        notes:                String?,
+        splits:               [SplitInput],
+        originalAmount:       Decimal?,
+        originalCurrency:     String?,
+        recurrence:           Expense.Recurrence,
+        nextOccurrenceDate:   Date?,
+        clientID:             UUID
+    ) async throws -> Expense {
         let splitParams = splits.filter(\.isIncluded).map {
             RPCSplitParam(userID: $0.userID, amount: $0.amount)
         }
@@ -90,7 +115,8 @@ final class ExpenseService {
             originalAmount:      originalAmount,
             originalCurrency:    originalCurrency,
             recurrence:          recurrence.rawValue,
-            nextOccurrenceDate:  nextOccurrenceDate
+            nextOccurrenceDate:  nextOccurrenceDate,
+            clientID:            clientID
         )
         return try await supabase.client.rpc("add_expense_with_splits", params: params)
             .execute()
@@ -287,6 +313,8 @@ struct AddExpenseRPCParams: Encodable {
     let originalCurrency:    String?
     let recurrence:          String
     let nextOccurrenceDate:  Date?
+    /// DUP-01: the draft's id, sent as `p_id`. Never nil: every save names its expense.
+    let clientID:            UUID
     enum CodingKeys: String, CodingKey {
         case groupID             = "p_group_id"
         case paidBy              = "p_paid_by"
@@ -301,6 +329,7 @@ struct AddExpenseRPCParams: Encodable {
         case originalCurrency    = "p_original_currency"
         case recurrence          = "p_recurrence"
         case nextOccurrenceDate  = "p_next_occurrence_date"
+        case clientID            = "p_id"
     }
 
     /// Hand-written for the same reason `UpdateExpenseParams` is: **Swift's synthesized
@@ -315,7 +344,7 @@ struct AddExpenseRPCParams: Encodable {
     ///
     /// Relying on that is relying on a coincidence between two files that nothing keeps in sync:
     /// change one default to a non-null, or drop one, and the omitted-key payload silently
-    /// resolves somewhere else or not at all. Sending all 13 keys makes the payload a fixed
+    /// resolves somewhere else or not at all. Sending every key (14 since DUP-01) makes the payload a fixed
     /// contract instead. Behaviour is identical today; the failure mode is removed.
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -332,6 +361,7 @@ struct AddExpenseRPCParams: Encodable {
         try c.encode(originalCurrency,   forKey: .originalCurrency)   // explicit null, never omitted
         try c.encode(recurrence,         forKey: .recurrence)
         try c.encode(nextOccurrenceDate, forKey: .nextOccurrenceDate) // explicit null, never omitted
+        try c.encode(clientID,           forKey: .clientID)           // DUP-01, needs migration 062
     }
 }
 
@@ -340,7 +370,7 @@ extension ExpenseService {
         groupID: UUID, payerID: UUID, amount: Decimal, title: String, category: String,
         currency: String, notes: String?, splits: [RPCSplitParam],
         originalAmount: Decimal?, originalCurrency: String?,
-        recurrence: String, nextOccurrenceDate: Date?
+        recurrence: String, nextOccurrenceDate: Date?, clientID: UUID
     ) -> AddExpenseRPCParams {
         AddExpenseRPCParams(
             groupID:             groupID,
@@ -355,7 +385,8 @@ extension ExpenseService {
             originalAmount:      originalAmount,
             originalCurrency:    originalCurrency,
             recurrence:          recurrence,
-            nextOccurrenceDate:  nextOccurrenceDate
+            nextOccurrenceDate:  nextOccurrenceDate,
+            clientID:            clientID
         )
     }
 
@@ -366,13 +397,14 @@ extension ExpenseService {
         groupID: UUID, payerID: UUID, amount: Decimal, title: String, category: String,
         currency: String, notes: String?, splits: [RPCSplitParam],
         originalAmount: Decimal?, originalCurrency: String?,
-        recurrence: String, nextOccurrenceDate: Date?
+        recurrence: String, nextOccurrenceDate: Date?, clientID: UUID = UUID()
     ) throws -> [String: Any] {
         let data = try SupabaseManager.postgrestEncoder.encode(
             makeAddParams(groupID: groupID, payerID: payerID, amount: amount, title: title,
                           category: category, currency: currency, notes: notes, splits: splits,
                           originalAmount: originalAmount, originalCurrency: originalCurrency,
-                          recurrence: recurrence, nextOccurrenceDate: nextOccurrenceDate))
+                          recurrence: recurrence, nextOccurrenceDate: nextOccurrenceDate,
+                          clientID: clientID))
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 }

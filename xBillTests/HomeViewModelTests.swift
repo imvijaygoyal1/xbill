@@ -67,7 +67,16 @@ final class FakeHomeGroupService: HomeGroupDataProviding {
     private(set) var subscribedGroupIDs: [[UUID]] = []
     private(set) var realtimeContinuations: [AsyncStream<Void>.Continuation] = []
 
+    /// LIVE-02: the next N subscribe attempts throw, as they do when the app opens offline.
+    var realtimeFailuresRemaining = 0
+    private(set) var realtimeAttempts = 0
+
     func groupChanges(userID: UUID, groupIDs: [UUID]) async throws -> AsyncStream<Void> {
+        realtimeAttempts += 1
+        if realtimeFailuresRemaining > 0 {
+            realtimeFailuresRemaining -= 1
+            throw URLError(.notConnectedToInternet)
+        }
         subscribedGroupIDs.append(groupIDs)
         guard keepRealtimeStreamsOpen else { return AsyncStream { $0.finish() } }
         let (stream, continuation) = AsyncStream<Void>.makeStream()
@@ -199,7 +208,8 @@ private struct HomeFixture {
                              currentUserProvider: { user },
                              isConnectedProvider: { connected },
                              indexGroupsForSearch: { _ in },
-                             reloadWidgets: { })
+                             reloadWidgets: { },
+                             realtimeRetryDelay: { _ in .milliseconds(10) })
     }
 }
 
@@ -719,5 +729,52 @@ struct HomeViewModelRealtimeTests {
         #expect(await eventually { f.groups.fetchGroupsCount > loadsBefore })
         try? await Task.sleep(for: .milliseconds(200))
         #expect(f.groups.subscribedGroupIDs.count == 1)
+    }
+
+    /// LIVE-02: before this, a failed subscribe was swallowed and never retried, so a phone that
+    /// opened offline left Home manual for the whole session.
+    @Test("a failed subscribe is retried until it succeeds")
+    func failedSubscribeIsRetried() async {
+        let f = HomeFixture()
+        f.groups.keepRealtimeStreamsOpen = true
+        f.groups.realtimeFailuresRemaining = 2
+        let vm = f.makeViewModel()
+        await vm.loadCurrentUser()
+        vm.startRealtimeUpdates()
+        defer { vm.stopRealtimeUpdates() }
+
+        #expect(await eventually { f.groups.subscribedGroupIDs.count == 1 })
+        #expect(f.groups.realtimeAttempts == 3)
+
+        // And the subscription that finally succeeded is live: an event reloads Home.
+        let loadsBefore = f.groups.fetchGroupsCount
+        f.groups.realtimeContinuations.last?.yield()
+        #expect(await eventually { f.groups.fetchGroupsCount > loadsBefore })
+    }
+
+    /// A channel that closes must be re-opened, and Home must reload once on re-subscribing:
+    /// Supabase does not replay events sent while nobody was listening.
+    @Test("a closed channel re-subscribes and reloads what it missed")
+    func closedChannelResubscribesAndReloads() async {
+        let f = HomeFixture()
+        f.groups.keepRealtimeStreamsOpen = true
+        let vm = f.makeViewModel()
+        await vm.loadCurrentUser()
+        vm.startRealtimeUpdates()
+        defer { vm.stopRealtimeUpdates() }
+        #expect(await eventually { f.groups.subscribedGroupIDs.count == 1 })
+        let loadsBefore = f.groups.fetchGroupsCount
+
+        f.groups.realtimeContinuations.last?.finish()
+
+        #expect(await eventually { f.groups.subscribedGroupIDs.count == 2 })
+        #expect(await eventually { f.groups.fetchGroupsCount > loadsBefore })
+    }
+
+    @Test("retry waits grow and level off at a minute")
+    func retryDelayBacksOff() {
+        let d = (1...8).map { HomeViewModel.defaultRealtimeRetryDelay(attempt: $0) }
+        #expect(d == [.seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(32),
+                      .seconds(60), .seconds(60), .seconds(60)])
     }
 }
