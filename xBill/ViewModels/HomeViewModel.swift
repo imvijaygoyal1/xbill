@@ -23,6 +23,10 @@ final class HomeViewModel {
     var totalOwed: Decimal = .zero
     var totalOwing: Decimal = .zero
     var recentExpenses: [RecentEntry] = []
+    /// Every loaded group's expenses (Recent Expenses shows only the newest 10).
+    var allExpenses: [Expense] = []
+    /// SPEND-01. Nil until loaded, or when the user's splits could not be fetched.
+    var spending: SpendingSummary?
     var crossGroupSuggestions: [SettlementSuggestion] = []
     var groupMemberCounts: [UUID: Int] = [:]
     var groupNetBalances: [UUID: Decimal] = [:]
@@ -167,6 +171,20 @@ final class HomeViewModel {
         if inFlightLoad == task { inFlightLoad = nil }
     }
 
+    /// SPEND-01. One request for the user's own splits; the expenses are already loaded. A failure
+    /// hides the card rather than showing an alert: spending is a nice-to-have, balances are not.
+    func loadSpending(now: Date = Date(), calendar: Calendar = .current) async {
+        guard let userID = currentUser?.id else { return }
+        do {
+            let splits = try await expenseService.fetchSplits(userID: userID)
+            spending = SpendingSummary.make(expenses: allExpenses, splits: splits,
+                                            userID: userID, now: now, calendar: calendar)
+        } catch {
+            AppDiagnostics.log(.balance, "HomeViewModel.spending.catch", [("error", AppDiagnostics.describe(error))])
+            spending = nil
+        }
+    }
+
     private func performLoadAll() async {
         guard let user = currentUser else {
             AppDiagnostics.log(.balance, "HomeViewModel.loadAll.skipped", [("reason", "no currentUser")])
@@ -208,6 +226,7 @@ final class HomeViewModel {
                     ("owed", "\(totalOwed)"),
                     ("owing", "\(totalOwing)")
                 ])
+                await loadSpending()
             } catch {
                 AppDiagnostics.log(.balance, "HomeViewModel.loadAll.catch", [
                     ("silent", AppError.isSilent(error)),
@@ -512,6 +531,7 @@ final class HomeViewModel {
         totalOwed      = owed
         totalOwing     = owing
         recentExpenses = Self.newestEntries(allEntries)
+        allExpenses    = allEntries.map(\.expense)
 
         // Cross-group debt simplification: merge balances across groups per currency
         var suggestions: [SettlementSuggestion] = []
@@ -554,6 +574,7 @@ final class HomeViewModel {
             entries.append(contentsOf: fetched.expenses.map { RecentEntry(expense: $0, members: members) })
         }
         recentExpenses = Self.newestEntries(entries)
+        allExpenses = entries.map(\.expense)
         if errorAlert == nil {
             errorAlert = ErrorAlert(
                 title: "Some balances may be stale",

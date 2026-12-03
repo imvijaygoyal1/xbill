@@ -88,6 +88,9 @@ protocol HomeExpenseDataProviding: ExpenseDataProviding {
         originalAmount: Decimal?, originalCurrency: String?,
         recurrence: Expense.Recurrence, nextOccurrenceDate: Date?
     ) async throws -> Expense
+
+    /// SPEND-01: every split row for this user. RLS limits it to groups they can read.
+    func fetchSplits(userID: UUID) async throws -> [Split]
 }
 
 extension HomeExpenseDataProviding {

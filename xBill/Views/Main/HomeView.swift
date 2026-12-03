@@ -126,6 +126,18 @@ struct HomeView: View {
                     }
                     .padding(.horizontal, AppSpacing.lg)
 
+                    if let spending = vm.spending, !spending.isEmpty {
+                        NavigationLink {
+                            MySpendingView(summary: spending,
+                                           groupNames: Dictionary((vm.groups + vm.archivedGroups).map { ($0.id, $0.name) },
+                                                                  uniquingKeysWith: { a, _ in a }))
+                        } label: {
+                            SpendingThisMonthCard(summary: spending)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, AppSpacing.lg)
+                    }
+
                     quickActions
 
                     VStack(alignment: .leading, spacing: AppSpacing.sm) {

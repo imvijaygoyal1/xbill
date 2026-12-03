@@ -58,6 +58,15 @@ final class ExpenseService {
             .value
     }
 
+    /// SPEND-01: the user's own split rows across every group RLS lets them read.
+    func fetchSplits(userID: UUID) async throws -> [Split] {
+        try await supabase.table("splits")
+            .select()
+            .eq("user_id", value: userID)
+            .execute()
+            .value
+    }
+
     // MARK: - Create
 
     /// Atomically inserts expense + splits using the `add_expense_with_splits` RPC.

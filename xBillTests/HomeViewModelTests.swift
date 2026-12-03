@@ -127,6 +127,14 @@ final class FakeHomeExpenseService: HomeExpenseDataProviding {
         splits.filter { expenseIDs.contains($0.expenseID) }
     }
 
+    var mySplitsError: Error?
+    private(set) var mySplitsCount = 0
+    func fetchSplits(userID: UUID) async throws -> [Split] {
+        mySplitsCount += 1
+        if let mySplitsError { throw mySplitsError }
+        return splits.filter { $0.userID == userID }
+    }
+
     private(set) var deletedExpenseIDs: [UUID] = []
     var deleteError: Error?
     func deleteExpense(id: UUID) async throws {
@@ -776,5 +784,33 @@ struct HomeViewModelRealtimeTests {
         let d = (1...8).map { HomeViewModel.defaultRealtimeRetryDelay(attempt: $0) }
         #expect(d == [.seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(32),
                       .seconds(60), .seconds(60), .seconds(60)])
+    }
+}
+
+@Suite("HomeViewModel: spending", .serialized)
+@MainActor
+struct HomeViewModelSpendingTests {
+    @Test("loadAll publishes this month's share from the user's own splits")
+    func spendingFromMySplits() async {
+        let fixture = HomeFixture()
+        fixture.expenses.splits = [Split(id: UUID(), expenseID: fixture.expense.id, userID: fixture.bob, amount: 10)]
+        let vm = fixture.makeViewModel()
+        await vm.loadCurrentUser()
+        await vm.loadAll()
+        #expect(vm.allExpenses.map(\.id) == [fixture.expense.id])
+        #expect(vm.spending?.thisMonth == [.init(currency: "USD", total: 10)])
+        #expect(fixture.expenses.mySplitsCount == 1)
+    }
+
+    @Test("If the splits request fails: no card, no alert, balances untouched")
+    func splitsFailureHidesCardSilently() async {
+        let fixture = HomeFixture()
+        fixture.expenses.mySplitsError = URLError(.timedOut)
+        let vm = fixture.makeViewModel()
+        await vm.loadCurrentUser()
+        await vm.loadAll()
+        #expect(vm.spending == nil)
+        #expect(vm.errorAlert == nil)
+        #expect(vm.netBalance == -10)
     }
 }
