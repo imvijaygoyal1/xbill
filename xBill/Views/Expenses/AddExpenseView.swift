@@ -12,7 +12,7 @@ struct AddExpenseView: View {
     let members: [User]
     let currentUserID: UUID
     let startWithScan: Bool
-    let onSaved: (Expense) async -> Void
+    let onSaved: (Expense?) async -> Void
 
     @State private var vm: AddExpenseViewModel
     @State private var showReceiptScan = false
@@ -26,7 +26,7 @@ struct AddExpenseView: View {
         case notes
     }
 
-    init(group: BillGroup, members: [User], currentUserID: UUID, startWithScan: Bool = false, onSaved: @escaping (Expense) async -> Void) {
+    init(group: BillGroup, members: [User], currentUserID: UUID, startWithScan: Bool = false, onSaved: @escaping (Expense?) async -> Void) {
         self.group         = group
         self.members       = members
         self.currentUserID = currentUserID
@@ -376,9 +376,9 @@ struct AddExpenseView: View {
 
     private func save() async {
         await vm.save()
-        if vm.isSaved, let savedExpense = vm.savedExpense {
+        if vm.isSaved {
             HapticManager.success()
-            await onSaved(savedExpense)
+            await onSaved(vm.savedExpense)   // nil = queued offline; the group shows it as "Waiting to send"
             dismiss()
         }
     }

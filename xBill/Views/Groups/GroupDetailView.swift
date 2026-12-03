@@ -220,7 +220,7 @@ struct GroupDetailView: View {
         lifecycleContent
             .sheet(isPresented: $showAddExpense) {
                 AddExpenseView(group: vm.group, members: vm.activeMembers, currentUserID: currentUserID) { savedExpense in
-                    vm.recordCreatedExpense(savedExpense)
+                    if let savedExpense { vm.recordCreatedExpense(savedExpense) }
                     Task { await onExpensesChanged?() }
                 }
             }

@@ -49,7 +49,12 @@ final class AddExpenseViewModel {
     let group: BillGroup
     private let members: [User]
     private let currentUserID: UUID
-    private let expenseService = ExpenseService.shared
+    private let expenseCreator: any ExpenseOutboxSending
+    private let outbox: ExpenseOutbox
+    private let isConnectedProvider: @MainActor () -> Bool
+
+    /// True when Save put the expense in the outbox instead of sending it.
+    var isQueued: Bool = false
 
     /// DUP-01: one id for this draft, sent on every save attempt. If a save reaches the server but
     /// the reply is lost, tapping Save again returns the saved expense instead of adding a second.
@@ -57,7 +62,13 @@ final class AddExpenseViewModel {
 
     // MARK: - Init
 
-    init(group: BillGroup, members: [User], currentUserID: UUID) {
+    init(group: BillGroup, members: [User], currentUserID: UUID,
+         expenseCreator: any ExpenseOutboxSending = ExpenseService.shared,
+         outbox: ExpenseOutbox = .shared,
+         isConnectedProvider: @escaping @MainActor () -> Bool = { NetworkMonitor.shared.isConnected }) {
+        self.expenseCreator      = expenseCreator
+        self.outbox              = outbox
+        self.isConnectedProvider = isConnectedProvider
         self.group          = group
         self.members        = members
         self.currentUserID  = currentUserID
@@ -196,6 +207,16 @@ final class AddExpenseViewModel {
         // Fast-path guard before the async suspension point.
         guard canSave, let payerID else { return }
 
+        // OFFLINE-01: no connection — keep the draft on the phone instead of failing.
+        if !isConnectedProvider() {
+            guard !isForeignCurrency else {
+                errorAlert = ErrorAlert(title: "You're offline", message: "Needs a connection to convert currency.")
+                return
+            }
+            queue(amount: amount, payerID: payerID)
+            return
+        }
+
         // If foreign currency, resolve conversion first
         if isForeignCurrency && convertedAmount == nil {
             await updateConversion()
@@ -215,7 +236,7 @@ final class AddExpenseViewModel {
             let nextOccurrence: Date? = recurrence != .none
                 ? recurrence.nextDate(from: Date())
                 : nil
-            let expense = try await expenseService.createExpense(
+            let expense = try await expenseCreator.createExpense(
                 groupID:             group.id,
                 title:               title.trimmingCharacters(in: .whitespaces),
                 amount:              capturedAmount,
@@ -240,11 +261,30 @@ final class AddExpenseViewModel {
             // decided whether EVERYONE ELSE heard about an expense I added — and it defaulted to
             // off. Each recipient's own choice is now applied server-side, by the one party
             // entitled to make it.
-            await expenseService.notifyExpenseAdded(expenseID: expense.id)
+            await expenseCreator.notifyExpenseAdded(expenseID: expense.id)
+        } catch where ExpenseOutbox.isNetworkError(error) && !isForeignCurrency {
+            queue(amount: capturedAmount, payerID: payerID)
         } catch {
             guard !AppError.isSilent(error) else { return }
             self.errorAlert = ErrorAlert(title: "Something went wrong", message: error.localizedDescription)
         }
+    }
+
+    /// OFFLINE-01: keep the draft on the phone under its `draftID`. The outbox sends it later, and
+    /// migration 062 makes a replay of the same id return the existing row, so it cannot duplicate.
+    private func queue(amount: Decimal, payerID: UUID) {
+        let nextOccurrence: Date? = recurrence != .none ? recurrence.nextDate(from: Date()) : nil
+        outbox.enqueue(PendingExpense(
+            id: draftID, ownerID: currentUserID, groupID: group.id,
+            title: title.trimmingCharacters(in: .whitespaces), amount: "\(amount)",
+            currency: currency, payerID: payerID, category: category,
+            notes: notes.isEmpty ? nil : notes,
+            splits: splitInputs.filter(\.isIncluded).map { .init(userID: $0.userID, amount: "\($0.amount)") },
+            recurrence: recurrence, nextOccurrenceDate: nextOccurrence,
+            createdAt: Date(), state: .waiting))
+        savedExpense = nil
+        isQueued = true
+        isSaved = true
     }
 }
 
