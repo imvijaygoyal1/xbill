@@ -122,6 +122,55 @@ final class ExpenseOutbox {
         persist()
     }
 
+    /// Sends this user's waiting items, oldest first, one at a time. Stops at the first network
+    /// failure (still offline). A server refusal marks that item failed and moves on.
+    func flush(ownerID: UUID) async {
+        guard !isFlushing else { return }
+        isFlushing = true
+        defer { isFlushing = false }
+
+        let queue = items
+            .filter { $0.ownerID == ownerID && $0.state == .waiting }
+            .sorted { $0.createdAt < $1.createdAt }
+
+        for item in queue {
+            guard items.contains(where: { $0.id == item.id }) else { continue } // discarded meanwhile
+            guard let amount = item.decimalAmount, let splits = item.splitInputs() else {
+                mark(item.id, .failed("This expense couldn't be read. Discard it and add it again."))
+                continue
+            }
+            do {
+                let expense = try await sender.createExpense(
+                    groupID: item.groupID, title: item.title, amount: amount, currency: item.currency,
+                    payerID: item.payerID, category: item.category, notes: item.notes, splits: splits,
+                    originalAmount: nil, originalCurrency: nil,
+                    recurrence: item.recurrence, nextOccurrenceDate: item.nextOccurrenceDate,
+                    clientID: item.id)
+                items.removeAll { $0.id == item.id }
+                persist()
+                sentCount += 1
+                await sender.notifyExpenseAdded(expenseID: expense.id)
+            } catch where Self.isNetworkError(error) {
+                return
+            } catch {
+                guard !AppError.isSilent(error) else { return }
+                mark(item.id, .failed(error.localizedDescription))
+            }
+        }
+    }
+
+    func retry(id: UUID, ownerID: UUID) async {
+        mark(id, .waiting)
+        await flush(ownerID: ownerID)
+    }
+
+    /// No-op if the item was discarded while a send was in flight.
+    private func mark(_ id: UUID, _ state: PendingExpense.State) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].state = state
+        persist()
+    }
+
     /// The failures that mean "no connection", not "the server said no".
     nonisolated static func isNetworkError(_ error: Error) -> Bool {
         guard let urlError = error as? URLError else { return false }

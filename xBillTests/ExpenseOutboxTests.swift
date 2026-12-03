@@ -95,3 +95,135 @@ struct ExpenseOutboxStorageTests {
         #expect(!ExpenseOutbox.isNetworkError(CancellationError()))
     }
 }
+
+final class ScriptedSender: ExpenseOutboxSending, @unchecked Sendable {
+    /// One entry per call: nil = succeed, an Error = throw it. Runs out → succeed.
+    var script: [Error?] = []
+    private(set) var clientIDs: [UUID] = []
+    private(set) var notified: [UUID] = []
+    var onCreate: (@MainActor () -> Void)?
+
+    @MainActor
+    func createExpense(groupID: UUID, title: String, amount: Decimal, currency: String, payerID: UUID,
+                       category: Expense.Category, notes: String?, splits: [SplitInput],
+                       originalAmount: Decimal?, originalCurrency: String?,
+                       recurrence: Expense.Recurrence, nextOccurrenceDate: Date?,
+                       clientID: UUID) async throws -> Expense {
+        clientIDs.append(clientID)
+        onCreate?()
+        await Task.yield()
+        if !script.isEmpty, let error = script.removeFirst() { throw error }
+        return Expense(id: clientID, groupID: groupID, title: title, amount: amount, currency: currency,
+                       payerID: payerID, category: category, notes: notes, receiptURL: nil,
+                       originalAmount: nil, originalCurrency: nil, recurrence: recurrence,
+                       nextOccurrenceDate: nextOccurrenceDate, createdAt: Date())
+    }
+    @MainActor func notifyExpenseAdded(expenseID: UUID) async { notified.append(expenseID) }
+}
+
+@Suite("Expense outbox: flush")
+@MainActor
+struct ExpenseOutboxFlushTests {
+    let owner = UUID(), group = UUID()
+
+    @Test("A flushed item is sent with its own id as p_id, removed, and notified")
+    func sendsWithDraftID() async {
+        let sender = ScriptedSender()
+        let outbox = ExpenseOutbox(fileURL: OutboxFixture.tempURL(), sender: sender)
+        let item = OutboxFixture.item(owner: owner, group: group)
+        outbox.enqueue(item)
+        await outbox.flush(ownerID: owner)
+        #expect(sender.clientIDs == [item.id])
+        #expect(sender.notified == [item.id])
+        #expect(outbox.items.isEmpty)
+        #expect(outbox.sentCount == 1)
+    }
+
+    @Test("Still offline: the item stays waiting, and the same id is sent next time")
+    func sameIDIsSentOnEveryAttempt() async {
+        let sender = ScriptedSender()
+        sender.script = [URLError(.notConnectedToInternet)]
+        let outbox = ExpenseOutbox(fileURL: OutboxFixture.tempURL(), sender: sender)
+        let item = OutboxFixture.item(owner: owner, group: group)
+        outbox.enqueue(item)
+        await outbox.flush(ownerID: owner)
+        #expect(outbox.items.first?.state == .waiting)
+        await outbox.flush(ownerID: owner)
+        #expect(sender.clientIDs == [item.id, item.id])
+        #expect(outbox.items.isEmpty)
+    }
+
+    @Test("A server refusal marks the item failed and moves on to the next")
+    func refusalMarksFailedAndContinues() async {
+        let sender = ScriptedSender()
+        sender.script = [AppError.permissionDenied, nil]
+        let outbox = ExpenseOutbox(fileURL: OutboxFixture.tempURL(), sender: sender)
+        let first = OutboxFixture.item(owner: owner, group: group, createdAt: Date(timeIntervalSince1970: 1))
+        let second = OutboxFixture.item(owner: owner, group: group, createdAt: Date(timeIntervalSince1970: 2))
+        outbox.enqueue(second); outbox.enqueue(first)
+        await outbox.flush(ownerID: owner)
+        #expect(sender.clientIDs == [first.id, second.id], "oldest first")
+        guard case .failed = outbox.items.first(where: { $0.id == first.id })?.state else {
+            Issue.record("refused item must be marked failed, not dropped"); return
+        }
+        #expect(!outbox.items.contains { $0.id == second.id })
+    }
+
+    @Test("A failed item is not resent by a plain flush, only by retry")
+    func failedNeedsRetry() async {
+        let sender = ScriptedSender()
+        sender.script = [AppError.permissionDenied]
+        let outbox = ExpenseOutbox(fileURL: OutboxFixture.tempURL(), sender: sender)
+        let item = OutboxFixture.item(owner: owner, group: group)
+        outbox.enqueue(item)
+        await outbox.flush(ownerID: owner)
+        await outbox.flush(ownerID: owner)
+        #expect(sender.clientIDs.count == 1)
+        await outbox.retry(id: item.id, ownerID: owner)
+        #expect(sender.clientIDs == [item.id, item.id])
+        #expect(outbox.items.isEmpty)
+    }
+
+    @Test("Another user's items are never sent")
+    func onlyOwnersItems() async {
+        let sender = ScriptedSender()
+        let outbox = ExpenseOutbox(fileURL: OutboxFixture.tempURL(), sender: sender)
+        outbox.enqueue(OutboxFixture.item(owner: UUID(), group: group))
+        await outbox.flush(ownerID: owner)
+        #expect(sender.clientIDs.isEmpty)
+        #expect(outbox.items.count == 1)
+    }
+
+    @Test("Two overlapping flushes send each item once")
+    func concurrentFlushSendsOnce() async {
+        let sender = ScriptedSender()
+        let outbox = ExpenseOutbox(fileURL: OutboxFixture.tempURL(), sender: sender)
+        outbox.enqueue(OutboxFixture.item(owner: owner, group: group))
+        async let a: Void = outbox.flush(ownerID: owner)
+        async let b: Void = outbox.flush(ownerID: owner)
+        _ = await (a, b)
+        #expect(sender.clientIDs.count == 1)
+    }
+
+    @Test("Discarding while the send is in flight does not bring the item back")
+    func discardDuringSendDoesNotResurrect() async {
+        let sender = ScriptedSender()
+        sender.script = [AppError.permissionDenied]
+        let outbox = ExpenseOutbox(fileURL: OutboxFixture.tempURL(), sender: sender)
+        let item = OutboxFixture.item(owner: owner, group: group)
+        outbox.enqueue(item)
+        sender.onCreate = { outbox.discard(id: item.id) }
+        await outbox.flush(ownerID: owner)
+        #expect(outbox.items.isEmpty)
+    }
+
+    @Test("An unreadable amount is marked failed, never sent")
+    func unreadableAmountFails() async {
+        let sender = ScriptedSender()
+        let outbox = ExpenseOutbox(fileURL: OutboxFixture.tempURL(), sender: sender)
+        outbox.enqueue(OutboxFixture.item(owner: owner, group: group, amount: "abc"))
+        await outbox.flush(ownerID: owner)
+        #expect(sender.clientIDs.isEmpty)
+        guard case .failed = outbox.items.first?.state else { Issue.record("expected failed"); return }
+    }
+}
