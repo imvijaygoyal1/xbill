@@ -58,11 +58,13 @@ final class ExpenseService {
             .value
     }
 
-    /// SPEND-01: the user's own split rows across every group RLS lets them read.
-    func fetchSplits(userID: UUID) async throws -> [Split] {
+    /// SPEND-01: the user's own split rows on expenses created since `since`, across every group RLS
+    /// lets them read. `splits` has no timestamp, so the bound is an inner join on the expense.
+    func fetchSplits(userID: UUID, since: Date) async throws -> [Split] {
         try await supabase.table("splits")
-            .select()
+            .select("*, expenses!inner(created_at)")
             .eq("user_id", value: userID)
+            .gte("expenses.created_at", value: since.ISO8601Format())
             .execute()
             .value
     }

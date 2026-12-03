@@ -89,8 +89,9 @@ protocol HomeExpenseDataProviding: ExpenseDataProviding {
         recurrence: Expense.Recurrence, nextOccurrenceDate: Date?
     ) async throws -> Expense
 
-    /// SPEND-01: every split row for this user. RLS limits it to groups they can read.
-    func fetchSplits(userID: UUID) async throws -> [Split]
+    /// SPEND-01: this user's split rows on expenses created at or after `since`. RLS limits it to
+    /// groups they can read. Bounded so a long history never hits PostgREST's row cap.
+    func fetchSplits(userID: UUID, since: Date) async throws -> [Split]
 }
 
 extension HomeExpenseDataProviding {

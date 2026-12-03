@@ -176,7 +176,8 @@ final class HomeViewModel {
     func loadSpending(now: Date = Date(), calendar: Calendar = .current) async {
         guard let userID = currentUser?.id else { return }
         do {
-            let splits = try await expenseService.fetchSplits(userID: userID)
+            let splits = try await expenseService.fetchSplits(
+                userID: userID, since: SpendingSummary.windowStart(now: now, calendar: calendar))
             spending = SpendingSummary.make(expenses: allExpenses, splits: splits,
                                             userID: userID, now: now, calendar: calendar)
         } catch {

@@ -129,8 +129,10 @@ final class FakeHomeExpenseService: HomeExpenseDataProviding {
 
     var mySplitsError: Error?
     private(set) var mySplitsCount = 0
-    func fetchSplits(userID: UUID) async throws -> [Split] {
+    private(set) var mySplitsSince: Date?
+    func fetchSplits(userID: UUID, since: Date) async throws -> [Split] {
         mySplitsCount += 1
+        mySplitsSince = since
         if let mySplitsError { throw mySplitsError }
         return splits.filter { $0.userID == userID }
     }
@@ -800,6 +802,20 @@ struct HomeViewModelSpendingTests {
         #expect(vm.allExpenses.map(\.id) == [fixture.expense.id])
         #expect(vm.spending?.thisMonth == [.init(currency: "USD", total: 10)])
         #expect(fixture.expenses.mySplitsCount == 1)
+    }
+
+    /// Review finding: an unbounded "every split I ever had" request hits PostgREST's row cap
+    /// (1000 by default) and silently under-counts. The request is bounded to the summary's window.
+    @Test("The splits request is bounded to the six-month window")
+    func splitsRequestIsBounded() async {
+        let fixture = HomeFixture()
+        let vm = fixture.makeViewModel()
+        await vm.loadCurrentUser()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 12))!
+        await vm.loadSpending(now: now, calendar: calendar)
+        #expect(fixture.expenses.mySplitsSince == calendar.date(from: DateComponents(year: 2026, month: 7, day: 1)))
     }
 
     @Test("If the splits request fails: no card, no alert, balances untouched")

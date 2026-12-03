@@ -17,6 +17,10 @@ struct XBillPendingExpenseRow: View {
         }
     }
 
+    /// Retry and Discard in both states: a waiting item queued on a timeout while the phone still
+    /// reads as online has no automatic trigger. Neither while its send is on the wire.
+    static func offersActions(isSending: Bool) -> Bool { !isSending }
+
     private var isFailed: Bool { if case .failed = item.state { true } else { false } }
 
     var body: some View {

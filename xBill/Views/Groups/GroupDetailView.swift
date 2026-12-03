@@ -503,18 +503,18 @@ struct GroupDetailView: View {
                                 XBillPendingExpenseRow(item: item)
                                     .listRowBackground(Color.bgCard)
                                     .swipeActions {
-                                        Button("Discard", role: .destructive) { pendingToDiscard = item }
-                                        if case .failed = item.state {
+                                        if XBillPendingExpenseRow.offersActions(isSending: outbox.sendingID == item.id) {
+                                            Button("Discard", role: .destructive) { pendingToDiscard = item }
                                             Button("Retry") { Task { await outbox.retry(id: item.id, ownerID: currentUserID) } }
                                         }
                                     }
                                     .contextMenu {
-                                        if case .failed = item.state {
+                                        if XBillPendingExpenseRow.offersActions(isSending: outbox.sendingID == item.id) {
                                             Button("Retry", systemImage: "arrow.clockwise") {
                                                 Task { await outbox.retry(id: item.id, ownerID: currentUserID) }
                                             }
+                                            Button("Discard", systemImage: "trash", role: .destructive) { pendingToDiscard = item }
                                         }
-                                        Button("Discard", systemImage: "trash", role: .destructive) { pendingToDiscard = item }
                                     }
                             }
                         }
@@ -561,7 +561,7 @@ struct GroupDetailView: View {
             }
             Button("Cancel", role: .cancel) { pendingToDiscard = nil }
         } message: {
-            Text("It was never sent, so nobody else has seen it.")
+            Text("It hasn't been confirmed as sent. Discarding removes it from this phone.")
         }
     }
 

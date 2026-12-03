@@ -85,6 +85,9 @@ final class ExpenseOutbox {
     private(set) var items: [PendingExpense] = []
     /// Goes up by one on every successful send. Screens watch it and reload.
     private(set) var sentCount = 0
+    /// The item whose send is on the wire right now. It cannot be discarded until the send
+    /// settles: the server may already have committed it and told the group.
+    private(set) var sendingID: UUID?
 
     @ObservationIgnored let fileURL: URL
     @ObservationIgnored let sender: any ExpenseOutboxSending
@@ -113,6 +116,7 @@ final class ExpenseOutbox {
     func count(ownerID: UUID) -> Int { items.filter { $0.ownerID == ownerID }.count }
 
     func discard(id: UUID) {
+        guard id != sendingID else { return }
         items.removeAll { $0.id == id }
         persist()
     }
@@ -139,20 +143,29 @@ final class ExpenseOutbox {
                 mark(item.id, .failed("This expense couldn't be read. Discard it and add it again."))
                 continue
             }
+            sendingID = item.id
+            let result: Result<Expense, Error>
             do {
-                let expense = try await sender.createExpense(
+                result = .success(try await sender.createExpense(
                     groupID: item.groupID, title: item.title, amount: amount, currency: item.currency,
                     payerID: item.payerID, category: item.category, notes: item.notes, splits: splits,
                     originalAmount: nil, originalCurrency: nil,
                     recurrence: item.recurrence, nextOccurrenceDate: item.nextOccurrenceDate,
-                    clientID: item.id)
+                    clientID: item.id))
+            } catch {
+                result = .failure(error)
+            }
+            sendingID = nil
+
+            switch result {
+            case .success(let expense):
                 items.removeAll { $0.id == item.id }
                 persist()
                 sentCount += 1
                 await sender.notifyExpenseAdded(expenseID: expense.id)
-            } catch where Self.isNetworkError(error) {
+            case .failure(let error) where Self.isNetworkError(error):
                 return
-            } catch {
+            case .failure(let error):
                 guard !AppError.isSilent(error) else { return }
                 mark(item.id, .failed(error.localizedDescription))
             }

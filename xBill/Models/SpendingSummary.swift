@@ -38,6 +38,13 @@ struct SpendingSummary: Equatable, Sendable {
     var currencies: [String] { Array(Set(months.flatMap { $0.totals.map(\.currency) })) }
     var isEmpty: Bool { months.allSatisfy { $0.totals.isEmpty } }
 
+    /// First instant of the oldest month shown: the start of the month five months before `now`'s.
+    /// The splits request is bounded to this, so it never reaches PostgREST's row cap.
+    static func windowStart(now: Date, calendar: Calendar) -> Date {
+        let current = calendar.dateInterval(of: .month, for: now)!.start
+        return calendar.date(byAdding: .month, value: -5, to: current)!
+    }
+
     static func make(expenses: [Expense], splits: [Split], userID: UUID,
                      now: Date, calendar: Calendar) -> SpendingSummary {
         let byID = Dictionary(expenses.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

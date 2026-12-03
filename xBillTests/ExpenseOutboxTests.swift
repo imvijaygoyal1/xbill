@@ -205,15 +205,27 @@ struct ExpenseOutboxFlushTests {
         #expect(sender.clientIDs.count == 1)
     }
 
-    @Test("Discarding while the send is in flight does not bring the item back")
-    func discardDuringSendDoesNotResurrect() async {
+    /// Review finding: a send already on the wire can commit on the server and notify the group, so
+    /// "discard" mid-send would tell the user something false. It is refused until the send settles.
+    @Test("Discard is refused while that item is being sent, and works once it settles")
+    func discardRefusedWhileSending() async {
         let sender = ScriptedSender()
         sender.script = [AppError.permissionDenied]
         let outbox = ExpenseOutbox(fileURL: OutboxFixture.tempURL(), sender: sender)
         let item = OutboxFixture.item(owner: owner, group: group)
         outbox.enqueue(item)
-        sender.onCreate = { outbox.discard(id: item.id) }
+        var sendingDuringCreate: UUID?
+        sender.onCreate = {
+            sendingDuringCreate = outbox.sendingID
+            outbox.discard(id: item.id)
+        }
         await outbox.flush(ownerID: owner)
+        #expect(sendingDuringCreate == item.id)
+        #expect(outbox.sendingID == nil)
+        guard case .failed = outbox.items.first(where: { $0.id == item.id })?.state else {
+            Issue.record("the refused discard must leave the item, now marked failed"); return
+        }
+        outbox.discard(id: item.id)
         #expect(outbox.items.isEmpty)
     }
 

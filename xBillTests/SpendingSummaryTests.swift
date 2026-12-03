@@ -86,6 +86,12 @@ struct SpendingSummaryTests {
         #expect(s.groups.map(\.total) == [3], "group totals use the same 6-month window")
     }
 
+    @Test("The window starts at the first of the month five months back, local time")
+    func windowStart() {
+        #expect(SpendingSummary.windowStart(now: date(2026, 12, 15), calendar: calendar) == date(2026, 7, 1, 0, 0))
+        #expect(SpendingSummary.windowStart(now: date(2026, 3, 1, 0, 5), calendar: calendar) == date(2025, 10, 1, 0, 0))
+    }
+
     @Test("Top category is this month's largest share")
     func topCategory() {
         let food = expense("20.00", category: .food, at: date(2026, 12, 2))
