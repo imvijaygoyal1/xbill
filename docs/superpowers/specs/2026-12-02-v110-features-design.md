@@ -6,6 +6,17 @@ Five features were proposed on 2026-12-02. On review the owner **dropped Remind 
 add-expense and Share a receipt** as unnecessary complexity. Do not re-propose them for 1.10.
 The UI refresh stays parked until these two are done (memory: `project_xbill_ui_refresh.md`).
 
+**Deviations decided in the plan** (`docs/superpowers/plans/2026-12-02-v110-offline-add-and-spending.md`), built
+2026-12-03:
+
+1. Unsent expenses sit in their own **"Waiting to send"** section at the top of the group's list, not merged into
+   `GroupViewModel.expenses`, and count toward no balance until the server has them. This keeps them out of edit,
+   delete and detail, which would all fail on a row the server doesn't have.
+2. My Spending makes **one new request**, `fetchSplits(userID:since:)`, bounded to the 6-month window. This spec said zero, but Home stopped loading
+   splits in PERF-02.
+3. **No UI test for offline add.** Forcing the app offline in XCUITest would also break group creation in the same
+   test. Unit tests cover the logic; a device airplane-mode check covers the real path.
+
 Build order, each shippable on its own:
 
 1. Offline add

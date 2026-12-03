@@ -99,7 +99,7 @@ final class GroupFlowUITests: XCTestCase {
     }
 
     private var homeGroupsHeader: XCUIElement {
-        app.otherElements["xBill.home.groupsHeader"].firstMatch
+        app.descendants(matching: .any)["xBill.home.groupsHeader"].firstMatch
     }
 
     private var newGroupTitle: XCUIElement {

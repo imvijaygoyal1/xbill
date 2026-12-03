@@ -1801,7 +1801,10 @@ final class RegressionUITests: XCTestCase {
 
     private func groupSurfaceExists(timeout: TimeInterval) -> Bool {
         app.staticTexts["xBill.pageHeader.title.Groups"].waitForExistence(timeout: timeout)
-            || app.otherElements["xBill.home.groupsHeader"].firstMatch.waitForExistence(timeout: 0.5)
+            // Any element type: the header renders as StaticText/Button, never Other, so the old
+            // `otherElements` query could not match. Existence, not hittability: on a populated
+            // account Home's first group row sits below the tab bar (2026-12-03, SPEND-01 card).
+            || app.descendants(matching: .any)["xBill.home.groupsHeader"].firstMatch.waitForExistence(timeout: 0.5)
             || elementIsUsable(app.buttons["xBill.groups.createButton"], timeout: 0.5)
             || elementIsUsable(groupsSearchField(), timeout: 0.5)
             || elementIsUsable(activeGroupButtons.firstMatch, timeout: 0.5)
