@@ -59,6 +59,9 @@ struct ProfileView: View {
 
     @State private var isEditing = false
     @State private var showSignOutConfirm = false
+    /// OFFLINE-01: signing out discards this user's unsent expenses, so the dialog says so first.
+    @State private var outbox = ExpenseOutbox.shared
+    private var unsentCount: Int { vm.user.map { outbox.count(ownerID: $0.id) } ?? 0 }
     @State private var showDeleteConfirm = false
     @State private var selectedAvatar: UIImage? = nil
     @State private var showAvatarPicker = false
@@ -141,6 +144,7 @@ struct ProfileView: View {
             }
             .confirmationDialog("Sign out?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) {
+                    if let id = vm.user?.id { outbox.discardAll(ownerID: id) }
                     if let onSignOut {
                         onSignOut()
                     } else {
@@ -148,6 +152,10 @@ struct ProfileView: View {
                     }
                 }
                 Button("Cancel", role: .cancel) {}
+            } message: {
+                if unsentCount > 0 {
+                    Text("\(unsentCount) expense\(unsentCount == 1 ? " hasn't" : "s haven't") been sent yet. Signing out discards \(unsentCount == 1 ? "it" : "them").")
+                }
             }
             .confirmationDialog(
                 "Delete your account?",

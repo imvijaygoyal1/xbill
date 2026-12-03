@@ -17,6 +17,14 @@ struct ContentView: View {
     @State private var sampleDataError: AppError?
     // Owned here so onTrySampleData can write into the same instance that MainTabView reads.
     @State private var homeVM = HomeViewModel()
+    /// OFFLINE-01: unsent expenses go out at launch/sign-in, on reconnect, and on return to the app.
+    @State private var outbox = ExpenseOutbox.shared
+    @State private var network = NetworkMonitor.shared
+
+    private func flushOutbox() {
+        guard let userID = authVM.currentUser?.id else { return }
+        Task { await outbox.flush(ownerID: userID) }
+    }
     #if DEBUG
     @State private var uitestRoute = UITestLaunchRoute.current
     #endif
@@ -49,7 +57,10 @@ struct ContentView: View {
             if phase == .background {
                 lockService.lock()
             }
+            if phase == .active { flushOutbox() }
         }
+        .task(id: authVM.currentUser?.id) { flushOutbox() }
+        .onChange(of: network.isConnected) { _, connected in if connected { flushOutbox() } }
         .alert(sampleDataError?.errorDescription ?? "Sample Data Error", isPresented: Binding(
             get: { sampleDataError != nil },
             set: { if !$0 { sampleDataError = nil } }

@@ -33,6 +33,10 @@ struct GroupDetailView: View {
     @State private var searchText = ""
     @State private var filterCategory: Expense.Category? = nil
     @State private var paymentHandoffAlert: ErrorAlert?
+    /// OFFLINE-01: expenses saved without a connection, shown above the list until sent.
+    @State private var outbox = ExpenseOutbox.shared
+    @State private var pendingToDiscard: PendingExpense?
+    private var pending: [PendingExpense] { outbox.items(groupID: vm.group.id, ownerID: currentUserID) }
     /// Held in `@State` so `@Observable` tracks it — the same reason `ProfileView` holds
     /// `AppLockService.shared` this way (M-41). Reading the singleton inline would not observe.
     @State private var reviewPrompt = ReviewPromptService.shared
@@ -473,7 +477,7 @@ struct GroupDetailView: View {
         Group {
             if shouldShowExpenseRefreshState {
                 LoadingOverlay(message: "Refreshing expenses…")
-            } else if vm.sortedExpenses.isEmpty {
+            } else if vm.sortedExpenses.isEmpty && pending.isEmpty {
                 EmptyStateView(
                     icon: "receipt.fill",
                     title: "No Expenses",
@@ -481,7 +485,7 @@ struct GroupDetailView: View {
                     actionLabel: "Add Expense",
                     action: { openAddExpense() }
                 )
-            } else if filteredExpenses.isEmpty {
+            } else if filteredExpenses.isEmpty && pending.isEmpty {
                 EmptyStateView(
                     icon: "magnifyingglass",
                     title: "No Results",
@@ -493,6 +497,28 @@ struct GroupDetailView: View {
                 )
             } else {
                 List {
+                    if !pending.isEmpty {
+                        Section("Waiting to send") {
+                            ForEach(pending) { item in
+                                XBillPendingExpenseRow(item: item)
+                                    .listRowBackground(Color.bgCard)
+                                    .swipeActions {
+                                        Button("Discard", role: .destructive) { pendingToDiscard = item }
+                                        if case .failed = item.state {
+                                            Button("Retry") { Task { await outbox.retry(id: item.id, ownerID: currentUserID) } }
+                                        }
+                                    }
+                                    .contextMenu {
+                                        if case .failed = item.state {
+                                            Button("Retry", systemImage: "arrow.clockwise") {
+                                                Task { await outbox.retry(id: item.id, ownerID: currentUserID) }
+                                            }
+                                        }
+                                        Button("Discard", systemImage: "trash", role: .destructive) { pendingToDiscard = item }
+                                    }
+                            }
+                        }
+                    }
                     ForEach(filteredExpenses) { expense in
                         NavigationLink {
                             ExpenseDetailView(
@@ -521,6 +547,21 @@ struct GroupDetailView: View {
                 .scrollContentBackground(.hidden)
                 .listRowSeparatorTint(Color.separator)
             }
+        }
+        .onChange(of: outbox.sentCount) {
+            Task { await vm.refresh(showError: false); await onExpensesChanged?() }
+        }
+        .confirmationDialog("Discard this expense?",
+                            isPresented: Binding(get: { pendingToDiscard != nil },
+                                                 set: { if !$0 { pendingToDiscard = nil } }),
+                            titleVisibility: .visible) {
+            Button("Discard", role: .destructive) {
+                if let item = pendingToDiscard { outbox.discard(id: item.id) }
+                pendingToDiscard = nil
+            }
+            Button("Cancel", role: .cancel) { pendingToDiscard = nil }
+        } message: {
+            Text("It was never sent, so nobody else has seen it.")
         }
     }
 
