@@ -22,7 +22,8 @@ struct ContentView: View {
     @State private var network = NetworkMonitor.shared
 
     private func flushOutbox() {
-        guard let userID = authVM.currentUser?.id else { return }
+        // Known offline: don't try. Reconnect fires its own flush.
+        guard network.isConnected, let userID = authVM.currentUser?.id else { return }
         Task { await outbox.flush(ownerID: userID) }
     }
     #if DEBUG

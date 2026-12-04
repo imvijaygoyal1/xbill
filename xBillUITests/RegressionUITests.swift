@@ -260,6 +260,62 @@ final class RegressionUITests: XCTestCase {
 
     /// LIVE-01: Home must hear about a change somebody else made, without being touched.
     ///
+    /// OFFLINE-01 end to end. The 1.10 build passed every unit test and still refused this on the
+    /// owner's phone (2026-12-03): `GroupDetailView.openAddExpense()` blocked the sheet with
+    /// "You're Offline" before the view model's queue branch could run. Only a test that goes
+    /// through the real button can see a gate like that.
+    func testOfflineAddQueuesThenSendsRegression() throws {
+        try signInIfNeeded()
+        let groupName = uniqueName(prefix: "Regression")
+        let title = "Offline \(uniqueSuffix())"
+        try createGroup(named: groupName)
+        // Offline only cached groups exist, as for a real user. Creating a group does not write
+        // the cached list (only a full load does), so relaunch online once and open it, caching
+        // the list, the group and its members, the way anyone has seen a group before losing signal.
+        launchMainApp(initialTab: "groups")
+        try signInIfNeeded()
+        dismissNotificationPromptIfNeeded()
+        tapGroupsTabIfPossible()
+        try openGroup(named: groupName)
+
+        launchMainApp(initialTab: "groups", forceOffline: true)
+        try signInIfNeeded()
+        dismissNotificationPromptIfNeeded()
+        tapGroupsTabIfPossible()
+        try openGroup(named: groupName)
+
+        let add = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Add Expense")).firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 4), "The Add Expense button should be shown offline.")
+        add.tap()
+        XCTAssertTrue(app.staticTexts["xBill.pageHeader.title.Add Expense"].waitForExistence(timeout: 6),
+                      "Add Expense must open offline (OFFLINE-01), not stop at a 'You're Offline' alert.")
+        let titleField = app.textFields["xBill.addExpense.titleField"]
+        XCTAssertTrue(titleField.waitForExistence(timeout: 4), "Expense title field should be visible.")
+        typeInto(titleField, title)
+        let amountField = app.textFields["xBill.addExpense.amountField"]
+        XCTAssertTrue(amountField.waitForExistence(timeout: 4), "Amount field should be visible.")
+        typeInto(amountField, "12.00")
+        dismissKeyboardIfNeeded()
+        let save = app.buttons["xBill.addExpense.saveButton"]
+        XCTAssertTrue(save.waitForExistence(timeout: 4) && save.isEnabled, "Save should be enabled.")
+        save.tap()
+        XCTAssertTrue(app.staticTexts["xBill.pageHeader.title.Add Expense"].waitForNonExistence(timeout: 8),
+                      "Saving offline should close the sheet.")
+        let pending = app.descendants(matching: .any)["xBill.pendingExpenseRow.\(title)"].firstMatch
+        XCTAssertTrue(pending.waitForExistence(timeout: 8), "The expense should show as Waiting to send.")
+
+        // Back online: the launch flush sends it.
+        launchMainApp(initialTab: "groups")
+        try signInIfNeeded()
+        dismissNotificationPromptIfNeeded()
+        tapGroupsTabIfPossible()
+        try openGroup(named: groupName)
+        XCTAssertTrue(expenseRowButton(title: title).waitForExistence(timeout: 15),
+                      "The queued expense should be sent and appear once back online.")
+        XCTAssertFalse(app.descendants(matching: .any)["xBill.pendingExpenseRow.\(title)"].exists,
+                       "Nothing should still be waiting after the send.")
+    }
+
     /// The write comes from `RemoteBackend`, outside the app, standing in for another member's
     /// phone. A write made through the app proves nothing here: since EDIT-04 the app refreshes
     /// Home after its own writes, so only realtime can deliver this one. Rename, then delete.
@@ -1326,9 +1382,10 @@ final class RegressionUITests: XCTestCase {
         app.launch()
     }
 
-    private func launchMainApp(initialTab: String) {
+    private func launchMainApp(initialTab: String, forceOffline: Bool = false) {
         app.terminate()
-        app.launchArguments = []
+        // `--force-offline` (DEBUG) pins NetworkMonitor.isConnected to false; see NetworkMonitor.
+        app.launchArguments = forceOffline ? ["--force-offline"] : []
         app.launchEnvironment = [
             "XBILL_INITIAL_TAB": initialTab
         ]

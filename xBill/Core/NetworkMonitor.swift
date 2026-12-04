@@ -23,6 +23,13 @@ final class NetworkMonitor {
     private let queue = DispatchQueue(label: "com.xbill.network-monitor")
 
     private init() {
+        #if DEBUG
+        // UI tests: pin the app offline without touching the simulator's real network.
+        if ProcessInfo.processInfo.arguments.contains("--force-offline") {
+            isConnected = false
+            return
+        }
+        #endif
         startMonitoring()
     }
 

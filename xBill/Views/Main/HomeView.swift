@@ -271,7 +271,7 @@ struct HomeView: View {
             title: "Home",
             subtitle: NetworkMonitor.shared.isConnected
                 ? "Track balances and add expenses across your groups."
-                : "Offline mode. You can review cached groups, but changes need a connection."
+                : "Offline. New expenses send when you're back online; other changes need a connection."
         )
         .padding(.horizontal, AppSpacing.lg)
     }
@@ -306,15 +306,27 @@ struct HomeView: View {
         }
     }
 
-    private var canAddExpense: Bool {
-        NetworkMonitor.shared.isConnected && !vm.groups.isEmpty && vm.currentUser != nil
+    struct QuickAddState: Equatable {
+        let isEnabled: Bool
+        let subtitle: String
     }
 
-    private var actionSubtitle: String {
-        if !NetworkMonitor.shared.isConnected { return "Unavailable offline" }
-        if vm.groups.isEmpty { return "Create a group first" }
-        return "Choose a group"
+    /// Whether Home's Add Expense / Scan Receipt cards work, and what they say. Pure so the
+    /// offline rule is tested (OFFLINE-01).
+    static func quickAddState(isConnected: Bool, hasGroups: Bool, signedIn: Bool) -> QuickAddState {
+        if !hasGroups { return QuickAddState(isEnabled: false, subtitle: "Create a group first") }
+        return QuickAddState(isEnabled: signedIn,
+                             subtitle: isConnected ? "Choose a group" : "Sends when you're back online")
     }
+
+    private var quickAdd: QuickAddState {
+        Self.quickAddState(isConnected: NetworkMonitor.shared.isConnected,
+                           hasGroups: !vm.groups.isEmpty, signedIn: vm.currentUser != nil)
+    }
+
+    private var canAddExpense: Bool { quickAdd.isEnabled }
+
+    private var actionSubtitle: String { quickAdd.subtitle }
 
     private func quickActionCard(
         icon: String,

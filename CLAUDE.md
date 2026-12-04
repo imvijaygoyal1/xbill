@@ -124,9 +124,20 @@ was unbounded and could hit PostgREST's 1000-row cap. Its query shape was checke
 out. It fell back to the tab-less `groups` route, which failed 8/28. The helper now matches `xBill.home.groupsHeader`
 on any element type; its `otherElements` query had never matched. The card did not move.
 Unit **628/628**, 0 skipped (`2026.12.03_13-52-09-unit.xcresult`; 595 + 33 new, all six new suites present by name), UI regression **28/28** on iOS 27 (`2026.12.03_13-06-38-regression-ui.xcresult`), Release build clean (0 warnings).
+⚠️ **OFFLINE-02, found on the owner's phone the same day: none of that reached a user.** In airplane mode Add Expense
+said "You're Offline", because `GroupDetailView.openAddExpense()` and Home's quick actions refused to open the sheet,
+so the outbox code was unreachable. Every suite was green because the tests called the view model directly. Both
+gates are gone, and `testOfflineAddQueuesThenSendsRegression` now goes through the real button under DEBUG
+`--force-offline`. It was RED with the device's symptom. Unit **632/632**, UI regression **29/29** (`2026.12.03_21-33-37`, simulator erased first; `testPaymentDeleteGateRegression` failed once in the run before (`17-56-03`, swipe didn't close) and passed 3/3 isolated + after the offline test on the erased simulator, matching the known worn-simulator swipe pattern), Release build clean.
 **Device-unverified:** airplane-mode add, send on reconnect without a duplicate, send at relaunch, the sign-out
 warning, and the My Spending screen (the Home card was seen on the simulator in light and dark; the screen behind it
 was not opened). Detail: `AUDIT_REPORT.md` → `OFFLINE-01`, `SPEND-01`.
+
+### Key Pattern — a capability is only shipped if the button that reaches it lets you in
+OFFLINE-01's queue was correct, mutation-tested and unreachable: two older "you're offline" gates sat in front of
+it. A view-model test cannot see a gate in the view. When a feature changes what a state allows (offline, signed
+out, no groups), grep for every place that state already short-circuits the path, and keep one UI test that
+enters through the real control.
 
 ### Key Pattern — a queued write is safe to replay only because its id is the server's idempotency key
 The outbox never decides whether a send "really" failed. It re-sends the same `draftID` as `p_id`, and migration

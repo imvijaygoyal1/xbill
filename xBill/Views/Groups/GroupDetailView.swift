@@ -118,9 +118,9 @@ struct GroupDetailView: View {
             // here, and gating it to tab 0 was the only reason the toolbar menu needed its own
             // duplicate "Add Expense" row — which put two live paths to one action on the
             // Expenses tab while leaving the other two tabs dependent on a buried menu item.
-            // Keep the primary action visible offline, then explain why it cannot continue.
+            // Works offline too: the expense waits in the outbox (OFFLINE-01).
             FABButton { openAddExpense() }
-                .accessibilityLabel(NetworkMonitor.shared.isConnected ? "Add Expense" : "Add Expense unavailable offline")
+                .accessibilityLabel("Add Expense")
                 .padding(.bottom, AppSpacing.floatingActionBottomPadding)
                 .padding(.trailing, AppSpacing.md)
         }
@@ -846,14 +846,9 @@ struct GroupDetailView: View {
 
     // MARK: - Export
 
+    /// Always opens, online or not: an offline Save goes to `ExpenseOutbox` (OFFLINE-01). The
+    /// "You're Offline" gate that stood here hid that from every user.
     private func openAddExpense() {
-        guard NetworkMonitor.shared.isConnected else {
-            vm.errorAlert = ErrorAlert(
-                title: "You're Offline",
-                message: "Connect to the internet before adding an expense."
-            )
-            return
-        }
         showAddExpense = true
     }
 
